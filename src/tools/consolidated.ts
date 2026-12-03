@@ -82,6 +82,7 @@ export async function handleEurlexConsolidated(input: {
       content: rawContent,
       eliUrl,
       consolidatedCelex,
+      upcomingConsolidatedCelex,
     } = await sharedCellarClient.fetchConsolidated(docType, year, number, parsed.language);
 
     const { content, truncated, returned_chars, total_chars, offset, next_offset } = processContent(
@@ -105,6 +106,9 @@ export async function handleEurlexConsolidated(input: {
       eli_url: eliUrl,
       consolidated_celex: consolidatedCelex,
       consolidation_date: parseConsolidationDate(consolidatedCelex),
+      upcoming_consolidation_date: upcomingConsolidatedCelex
+        ? parseConsolidationDate(upcomingConsolidatedCelex)
+        : null,
     };
 
     return {
@@ -121,7 +125,7 @@ export function registerConsolidatedTool(server: McpServer): void {
     'eurlex_consolidated',
     {
       description:
-        'Fetches the latest consolidated (currently in-force) version of an EU legal act via ELI, with all amendments merged in. Identify the act with celex_id (e.g. "32016R0679") OR with doc_type + year + number — provide exactly one of the two. celex_id must be a sector-3 secondary-law CELEX (3YYYY[R|L|D]NNNN).',
+        'Fetches the consolidated version of an EU legal act that applies today, with all amendments merged in: the newest consolidation dated today or earlier. EUR-Lex also publishes consolidations dated in the future (amendments that do not apply yet); those are never returned as the current text, and the date of the next one is reported in upcoming_consolidation_date. Identify the act with celex_id (e.g. "32016R0679") OR with doc_type + year + number — provide exactly one of the two. celex_id must be a sector-3 secondary-law CELEX (3YYYY[R|L|D]NNNN).',
       inputSchema: consolidatedSchema.shape,
       outputSchema: consolidatedOutputSchema.shape,
       annotations: {

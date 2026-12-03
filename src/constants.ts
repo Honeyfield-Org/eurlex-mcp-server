@@ -51,6 +51,13 @@ export const EUROVOC_LABEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const EUROVOC_LABEL_CACHE_MAX_ENTRIES = 500;
 export const CONSOLIDATED_CELEX_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 export const CONSOLIDATED_CELEX_CACHE_MAX_ENTRIES = 500;
+
+// Upper bound on the consolidated versions listed per act (issue #85). Acts
+// typically have a few dozen consolidations; the cap only guards the query.
+export const CONSOLIDATED_VERSIONS_LIMIT = 1000;
+// Consolidation dates ("-YYYYMMDD" CELEX suffix) are EU calendar dates, so
+// "today" is taken in Brussels time when deciding which version applies.
+export const CONSOLIDATION_TIME_ZONE = 'Europe/Brussels';
 export const METADATA_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 export const METADATA_CACHE_MAX_ENTRIES = 200;
 

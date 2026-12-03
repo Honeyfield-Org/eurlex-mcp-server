@@ -247,9 +247,10 @@ describe('findConsolidatedCelex() – anchored regex', () => {
     const body = sparqlBody(0)
     expect(body).toContain('REGEX(STR(?celex), "^02024R1689(-[0-9]{8})?$")')
     expect(body).not.toContain('STRSTARTS')
-    // invariant preserved: newest consolidation is lexicographically largest
+    // invariant preserved: newest consolidation is lexicographically largest.
+    // All versions are listed (issue #85) so future-dated ones can be skipped.
     expect(body).toContain('ORDER BY DESC(?celex)')
-    expect(body).toContain('LIMIT 1')
+    expect(body).toContain('LIMIT 1000')
   })
 
   it('T2-5b – zero-pads the number to 4 digits in the regex', async () => {

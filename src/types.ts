@@ -329,4 +329,9 @@ export interface ConsolidatedResult {
   consolidated_celex: string;
   /** ISO date parsed from the CELEX's "-YYYYMMDD" suffix, or `null` when absent. */
   consolidation_date: string | null;
+  /**
+   * ISO date of the earliest consolidation dated after today (amendments
+   * already published but not yet applicable), or `null` when there is none.
+   */
+  upcoming_consolidation_date: string | null;
 }

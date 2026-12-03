@@ -266,3 +266,152 @@ describe('findConsolidatedCelex() caching', () => {
     expect(mockFetch).toHaveBeenCalledTimes(2)
   })
 })
+
+// ===========================================================================
+// Issue #85 — future-dated consolidations are never the "current" version
+// ===========================================================================
+/** Helper: mock a SPARQL response listing several consolidated CELEX IDs (newest first). */
+function mockSparqlCelexListResponse(celexes: string[]) {
+  return {
+    ok: true,
+    json: async () => ({
+      results: { bindings: celexes.map((value) => ({ celex: { type: 'literal', value } })) },
+    }),
+  }
+}
+
+/** Fixed clock at the given ISO instant. */
+const at = (iso: string) => () => Date.parse(iso)
+
+// Live Cellar state for the Accounting Directive on 2026-11-24 (issue #85).
+const ACCOUNTING_DIRECTIVE = [
+  '02013L0034-20270130',
+  '02013L0034-20260318',
+  '02013L0034-20250101',
+  '02013L0034',
+]
+
+describe('findConsolidatedVersions() – issue #85', () => {
+  it('CO-F1 – skips a consolidation dated after today and reports it as upcoming', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(ACCOUNTING_DIRECTIVE))
+
+    const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
+    const versions = await client.findConsolidatedVersions('dir', 2013, 34)
+
+    expect(versions).toEqual({
+      current: '02013L0034-20260318',
+      upcoming: '02013L0034-20270130',
+    })
+  })
+
+  it('CO-F2 – a consolidation dated today is the current version', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(ACCOUNTING_DIRECTIVE))
+
+    const client = new CellarClient({ now: at('2026-03-18T08:00:00Z') })
+    const versions = await client.findConsolidatedVersions('dir', 2013, 34)
+
+    expect(versions.current).toBe('02013L0034-20260318')
+    expect(versions.upcoming).toBe('02013L0034-20270130')
+  })
+
+  it('CO-F3 – reports the EARLIEST future consolidation when several are dated after today', async () => {
+    mockFetch.mockResolvedValueOnce(
+      mockSparqlCelexListResponse([
+        '02009L0138-20280101',
+        '02009L0138-20270130',
+        '02009L0138-20250113',
+      ]),
+    )
+
+    const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
+    const versions = await client.findConsolidatedVersions('dir', 2009, 138)
+
+    expect(versions).toEqual({
+      current: '02009L0138-20250113',
+      upcoming: '02009L0138-20270130',
+    })
+  })
+
+  it('CO-F4 – "today" is the Brussels calendar date, not UTC', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(ACCOUNTING_DIRECTIVE))
+
+    // 23:30 UTC on 29 Jan 2027 is already 30 Jan in Brussels (CET, UTC+1).
+    const client = new CellarClient({ now: at('2027-01-29T23:30:00Z') })
+    const versions = await client.findConsolidatedVersions('dir', 2013, 34)
+
+    expect(versions).toEqual({ current: '02013L0034-20270130', upcoming: null })
+  })
+
+  it('CO-F5 – the cached list is re-filtered on every call, so a date change is picked up without a new query', async () => {
+    let now = Date.parse('2027-01-29T20:00:00Z')
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(ACCOUNTING_DIRECTIVE))
+
+    const client = new CellarClient({ now: () => now })
+    expect(await client.findConsolidatedCelex('dir', 2013, 34)).toBe('02013L0034-20260318')
+
+    now = Date.parse('2027-01-30T01:00:00Z') // 5h later: still inside the 6h TTL
+    expect(await client.findConsolidatedCelex('dir', 2013, 34)).toBe('02013L0034-20270130')
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('CO-F6 – an undated (bare) consolidated CELEX still counts as current', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(['02013L0034']))
+
+    const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
+    const versions = await client.findConsolidatedVersions('dir', 2013, 34)
+
+    expect(versions).toEqual({ current: '02013L0034', upcoming: null })
+  })
+
+  it('CO-F7 – only future consolidations: current is null, upcoming is set', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(['02026R9999-20270601']))
+
+    const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
+    const versions = await client.findConsolidatedVersions('reg', 2026, 9999)
+
+    expect(versions).toEqual({ current: null, upcoming: '02026R9999-20270601' })
+    expect(await client.findConsolidatedCelex('reg', 2026, 9999)).toBeNull()
+  })
+})
+
+describe('fetchConsolidated() – issue #85', () => {
+  it('CO-F8 – fetches the current (not the future) consolidation and returns the upcoming one', async () => {
+    mockFetch
+      .mockResolvedValueOnce(mockSparqlCelexListResponse(ACCOUNTING_DIRECTIVE))
+      .mockResolvedValueOnce(mockDocumentResponse('<html><body>Consolidated text</body></html>'))
+
+    const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
+    const result = await client.fetchConsolidated('dir', 2013, 34, 'ENG')
+
+    expect(result.consolidatedCelex).toBe('02013L0034-20260318')
+    expect(result.upcomingConsolidatedCelex).toBe('02013L0034-20270130')
+    const [restUrl] = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(restUrl).toContain('02013L0034-20260318')
+    expect(restUrl).not.toContain('20270130')
+  })
+
+  it('CO-F9 – only future consolidations: throws, naming the future date and eurlex_fetch', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(['02026R9999-20270601']))
+
+    const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
+    const error = await client.fetchConsolidated('reg', 2026, 9999, 'ENG').catch((e: Error) => e)
+
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toContain('2027-06-01')
+    expect((error as Error).message).toContain('eurlex_fetch')
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('CO-F10 – queries all consolidations (no LIMIT 1), newest first', async () => {
+    mockFetch
+      .mockResolvedValueOnce(mockSparqlCelexListResponse(ACCOUNTING_DIRECTIVE))
+      .mockResolvedValueOnce(mockDocumentResponse('<html><body>x</body></html>'))
+
+    const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
+    await client.fetchConsolidated('dir', 2013, 34, 'ENG')
+
+    const body = (mockFetch.mock.calls[0] as [string, RequestInit])[1].body as string
+    expect(body).toContain('ORDER BY DESC(?celex)')
+    expect(body).not.toMatch(/LIMIT 1$/m)
+  })
+})

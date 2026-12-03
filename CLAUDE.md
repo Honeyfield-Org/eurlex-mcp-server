@@ -259,7 +259,7 @@ a Cellar 3-letter code (default `ENG`, or `EURLEX_DEFAULT_LANGUAGE` if set — s
 | `eurlex_metadata` | Structured metadata (dates, in-force, authors, legal basis, EuroVoc, directory codes) |
 | `eurlex_citations` | Citation graph — cites / cited_by / both |
 | `eurlex_by_eurovoc` | Thematic search by EuroVoc concept (label or URI) |
-| `eurlex_consolidated` | Latest in-force consolidated text (sector-3 acts) |
+| `eurlex_consolidated` | Consolidated text that applies today (sector-3 acts) |
 | `eurlex_case_law` | CJEU judgments / orders / AG opinions (sector 6) |
 | `eurlex_transposition` | National implementing measures for a directive (sector 7) |
 | `eurlex_structure` | Document outline with plain-text offsets |
@@ -297,6 +297,14 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
 - **OJ series letter ≠ act type**: an OJ ref like `OJ:L_202401689` encodes only
   the series (`L` = legislation) and a running number; R/L/D can't be inferred
   from it → a SPARQL lookup resolves the real CELEX.
+- **Consolidations can be dated in the future**: Cellar publishes a consolidated
+  CELEX (`0…-YYYYMMDD`) before its amendments apply (e.g. `02013L0034-20270130`,
+  seen 2026-11-24). `eurlex_consolidated` lists all versions and picks the newest
+  dated today or earlier (Brussels date); the list is cached, the date choice is
+  made per call (#85).
+- **Case-number hyphens vary**: titles spell case numbers with U+002D or U+2011
+  (`C‑131/12` Google Spain vs `C-311/18` Schrems II). `eurlex_case_law` ORs the
+  hyphen variants of a `query` (`hyphenVariants`, #87).
 - **NIM titles are member-state-language only** — stored on `cdm:work_title`
   (no per-language expression title) and returned **untranslated**; the
   `language` param on `eurlex_transposition` only sets the `eurlex_url` locale.

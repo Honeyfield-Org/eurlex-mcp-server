@@ -34,7 +34,7 @@ Ask your AI assistant questions like:
 - **Document outline + targeted reading** -- get an act's table of contents with plain-text offsets, then jump straight to a specific article with `eurlex_fetch`; for CJEU case law (CELEX sector 6) the outline also lists each numbered judgment paragraph as `Paragraph N`, so you can jump to a specific paragraph the same way (paragraph detection is language-independent)
 - **Plain-language summaries** -- retrieve the EU's LEGISSUM summary of an act
 - **Raw SPARQL escape hatch** -- run read-only `SELECT`/`ASK` queries directly against Cellar for questions the other tools can't express
-- **Consolidated versions** -- retrieve the latest in-force text of regulations, directives, and decisions, identified by CELEX ID or by doc type + year + number
+- **Consolidated versions** -- retrieve the text that applies today of regulations, directives, and decisions, identified by CELEX ID or by doc type + year + number
 - **Citation graph** -- explore which documents cite or are cited by a given act, with a balanced split between the two directions
 - **Structured metadata** -- dates (with `null` instead of Cellar's `9999-12-31` sentinel for open-ended validity), in-force status, authors, legal basis, EuroVoc descriptors, and directory codes
 - **Flexible identifiers** -- `eurlex_fetch`, `eurlex_metadata`, and `eurlex_structure` accept a CELEX ID, an ELI (e.g. `reg/2016/679`), or a post-2023 Official Journal reference (e.g. `OJ:L_202401689`)
@@ -183,7 +183,7 @@ The server exposes **11 read-only tools**. Every tool returns both a JSON text b
 | `eurlex_metadata` | Structured metadata for an act |
 | `eurlex_citations` | Citation graph (cites / cited-by / amends / …) |
 | `eurlex_by_eurovoc` | Thematic search by EuroVoc concept |
-| `eurlex_consolidated` | Latest in-force consolidated text |
+| `eurlex_consolidated` | Consolidated text that applies today |
 | `eurlex_case_law` | CJEU judgments, orders, and AG opinions |
 | `eurlex_transposition` | National transposition measures for a directive |
 | `eurlex_structure` | Document outline with plain-text offsets |
@@ -265,7 +265,7 @@ Find documents by EuroVoc thesaurus concept (label or URI).
 
 ### eurlex_consolidated
 
-Retrieve the consolidated (in-force) version of a regulation, directive, or decision. Identify the act with **either** `celex_id` **or** `doc_type` + `year` + `number` -- provide exactly one of the two forms. Like `eurlex_fetch`, the content is paginated via `offset`/`max_chars`/`next_offset`. The response also includes `consolidated_celex` (e.g. `"02016R0679-20160504"`) and `consolidation_date` (`"2016-05-04"`, parsed from that CELEX's date suffix; `null` if the resolved CELEX has none).
+Retrieve the consolidated version of a regulation, directive, or decision that applies today: the newest consolidation dated today or earlier. EUR-Lex also publishes consolidations dated in the future (amendments that do not apply yet); these are never returned as the current text, and the date of the next one is reported in `upcoming_consolidation_date` (`null` if there is none). If every consolidation is dated in the future, the tool returns an error pointing to `eurlex_fetch` for the original OJ text. Identify the act with **either** `celex_id` **or** `doc_type` + `year` + `number` -- provide exactly one of the two forms. Like `eurlex_fetch`, the content is paginated via `offset`/`max_chars`/`next_offset`. The response also includes `consolidated_celex` (e.g. `"02016R0679-20160504"`) and `consolidation_date` (`"2016-05-04"`, parsed from that CELEX's date suffix; `null` if the resolved CELEX has none).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -286,7 +286,7 @@ Search Court of Justice of the EU case law -- judgments, orders, and Advocate Ge
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `query` | string | no\* | -- | Title/party substring (3-500 chars). CJEU titles start with a `"Judgment of the Court …"` prefix, so party names appear after it |
+| `query` | string | no\* | -- | Title/party substring (3-500 chars). CJEU titles start with a `"Judgment of the Court …"` prefix, so party names appear after it. Hyphens match any hyphen character, so a case number like `"C-131/12"` is found however the title spells it |
 | `celex_id` | string | no\* | -- | Sector-6 CELEX of a specific ruling, e.g. `"62012CJ0131"` (Google Spain) |
 | `ecli` | string | no\* | -- | European Case Law Identifier, e.g. `"ECLI:EU:C:2014:317"` |
 | `related_celex` | string | no\* | -- | CELEX of a legal act (e.g. `"32016R0679"` GDPR); returns the case law interpreting that act |

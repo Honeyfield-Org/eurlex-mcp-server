@@ -13,6 +13,8 @@ import {
   EUROVOC_LABEL_CACHE_MAX_ENTRIES,
   CONSOLIDATED_CELEX_CACHE_TTL_MS,
   CONSOLIDATED_CELEX_CACHE_MAX_ENTRIES,
+  CONSOLIDATED_VERSIONS_LIMIT,
+  CONSOLIDATION_TIME_ZONE,
   METADATA_CACHE_TTL_MS,
   METADATA_CACHE_MAX_ENTRIES,
 } from '../constants.js';
@@ -195,6 +197,55 @@ function escapeRegexMetachars(input: string): string {
 }
 
 /**
+ * Hyphen characters Cellar titles use interchangeably in case numbers:
+ * U+002D HYPHEN-MINUS, U+2010 HYPHEN, U+2011 NON-BREAKING HYPHEN. Probed
+ * 2026-11-24 (issue #87): "C‑131/12" (Google Spain) uses U+2011, "C-311/18"
+ * (Schrems II) uses U+002D, so a single-variant CONTAINS misses one of them.
+ */
+const TITLE_HYPHENS = ['-', '\u2010', '\u2011'] as const;
+const TITLE_HYPHEN_REGEX = /[-\u2010\u2011]/g;
+
+/**
+ * Returns the title-search variants of `query`: the input itself when it holds
+ * no hyphen, otherwise one variant per character in TITLE_HYPHENS with every
+ * hyphen replaced by that character (ASCII first). Replacement is uniform —
+ * a title spells all its case numbers with the same hyphen — which keeps the
+ * variant count at three instead of growing with each hyphen.
+ */
+export function hyphenVariants(query: string): string[] {
+  if (query.match(TITLE_HYPHEN_REGEX) === null) return [query];
+  return TITLE_HYPHENS.map((hyphen) => query.replace(TITLE_HYPHEN_REGEX, hyphen));
+}
+
+/**
+ * Calendar date of `epochMs` in CONSOLIDATION_TIME_ZONE as "YYYYMMDD" — the
+ * same shape as a consolidated CELEX's date suffix, so the two compare as
+ * strings.
+ */
+function consolidationDateStamp(epochMs: number): string {
+  // The en-CA locale formats as YYYY-MM-DD.
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: CONSOLIDATION_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  })
+    .format(new Date(epochMs))
+    .replace(/-/g, '');
+}
+
+/** "-YYYYMMDD" suffix of a consolidated CELEX as "YYYYMMDD", or null when absent. */
+function consolidatedCelexStamp(celex: string): string | null {
+  const match = /-(\d{8})$/.exec(celex);
+  return match ? match[1] : null;
+}
+
+/** "YYYYMMDD" → "YYYY-MM-DD". */
+function stampToIsoDate(stamp: string): string {
+  return `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}`;
+}
+
+/**
  * Error carrying an HTTP status code, so the retry logic can decide
  * (based on the status alone) whether a failure is retryable.
  */
@@ -263,7 +314,11 @@ export class CellarClient {
   // Instance-level TTL caches (Task 6) — expiry on read only, no timers.
   // Errors are never cached; a legitimate "not found" (null) result is.
   private readonly eurovocLabelCache: TtlCache<string | null>;
-  private readonly consolidatedCelexCache: TtlCache<string | null>;
+  // Lists ALL consolidated CELEX IDs of an act (newest first), independent of
+  // today's date — which one applies today is decided on every read, so a
+  // cached list never outlives a date change (issue #85).
+  private readonly consolidatedCelexCache: TtlCache<string[]>;
+  private readonly now: () => number;
   private readonly metadataCache: TtlCache<MetadataResult>;
   private readonly effectDatesCache: TtlCache<EffectDate[] | null>;
 
@@ -273,6 +328,7 @@ export class CellarClient {
       ((ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)));
 
     const now = options.now ?? Date.now;
+    this.now = now;
     this.eurovocLabelCache = new TtlCache(
       EUROVOC_LABEL_CACHE_MAX_ENTRIES,
       EUROVOC_LABEL_CACHE_TTL_MS,
@@ -1000,11 +1056,14 @@ export class CellarClient {
     // Date is OPTIONAL.
     whereLines.push('    OPTIONAL { ?work cdm:work_date_document ?date . }');
 
-    // Title substring filter.
+    // Title substring filter. Case numbers ("C-131/12") are spelled with
+    // different hyphen characters across titles, so a query holding a hyphen
+    // matches any of them (issue #87): an OR of literal CONTAINS, no regex.
     if (params.query) {
-      whereLines.push(
-        `    FILTER(CONTAINS(LCASE(STR(?title)), LCASE("${escapeSparqlString(params.query)}")))`,
+      const clauses = hyphenVariants(params.query).map(
+        (variant) => `CONTAINS(LCASE(STR(?title)), LCASE("${escapeSparqlString(variant)}"))`,
       );
+      whereLines.push(`    FILTER(${clauses.join(' || ')})`);
     }
 
     // Date filters.
@@ -1569,14 +1628,14 @@ export class CellarClient {
   };
 
   /**
-   * Finds the consolidated CELEX ID for a given document via SPARQL.
-   * Consolidated CELEX IDs have prefix 0, e.g. 02024R1689-20240712.
+   * Lists every consolidated CELEX ID of an act via SPARQL, newest first.
+   * Consolidated CELEX IDs have prefix 0, e.g. 02024R1689-20240712. The list
+   * includes consolidations dated in the future (Cellar publishes them before
+   * the amendments apply), so callers must pick by date — see
+   * findConsolidatedVersions(). Cached per act; an empty list ("no
+   * consolidated version") is cached too.
    */
-  async findConsolidatedCelex(
-    docType: string,
-    year: number,
-    number: number,
-  ): Promise<string | null> {
+  async listConsolidatedCelexes(docType: string, year: number, number: number): Promise<string[]> {
     const cacheKey = `${docType}/${year}/${number}`;
     const cached = this.consolidatedCelexCache.get(cacheKey);
     if (cached !== undefined) return cached;
@@ -1593,29 +1652,75 @@ export class CellarClient {
 
     const sparql = [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
-      `SELECT ?celex WHERE {`,
+      `SELECT DISTINCT ?celex WHERE {`,
       `  ?work cdm:resource_legal_id_celex ?celex .`,
       `  FILTER(REGEX(STR(?celex), "${celexRegex}"))`,
       `}`,
-      // Invariant: the "-YYYYMMDD" suffix sorts lexicographically, so the largest
-      // CELEX IS the newest consolidation. DESC + LIMIT 1 returns exactly that.
+      // Invariant: the "-YYYYMMDD" suffix sorts lexicographically, so DESC
+      // order is newest consolidation first (a bare body sorts last).
       `ORDER BY DESC(?celex)`,
-      `LIMIT 1`,
+      `LIMIT ${CONSOLIDATED_VERSIONS_LIMIT}`,
     ].join('\n');
 
     const data = await this.executeSparql<{
       results: { bindings: { celex: { value: string } }[] };
     }>(sparql);
-    // null is a legitimate "no consolidated version found" result — cached just
-    // like a hit, since re-querying would just re-confirm the same absence.
-    const result = data.results.bindings.length > 0 ? data.results.bindings[0].celex.value : null;
+    // Re-sort client-side so the newest-first invariant does not depend on the
+    // endpoint honouring ORDER BY.
+    const result = data.results.bindings
+      .map((binding) => binding.celex.value)
+      .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
     this.consolidatedCelexCache.set(cacheKey, result);
     return result;
   }
 
   /**
+   * Splits an act's consolidations into the one that applies today and the
+   * next one dated after today (issue #85).
+   *
+   * - `current`: the newest consolidation dated today or earlier ("today" in
+   *   Brussels, see CONSOLIDATION_TIME_ZONE). An undated bare CELEX counts as
+   *   current. `null` when there is none, e.g. every consolidation is dated in
+   *   the future.
+   * - `upcoming`: the earliest consolidation dated after today, or `null`.
+   */
+  async findConsolidatedVersions(
+    docType: string,
+    year: number,
+    number: number,
+  ): Promise<{ current: string | null; upcoming: string | null }> {
+    const all = await this.listConsolidatedCelexes(docType, year, number);
+    const today = consolidationDateStamp(this.now());
+
+    let upcoming: string | null = null;
+    for (const celex of all) {
+      const stamp = consolidatedCelexStamp(celex);
+      if (stamp !== null && stamp > today) {
+        // Newest-first order: the last future one seen is the earliest.
+        upcoming = celex;
+        continue;
+      }
+      return { current: celex, upcoming };
+    }
+    return { current: null, upcoming };
+  }
+
+  /**
+   * Finds the consolidated CELEX ID that applies today, or `null`. Thin wrapper
+   * over findConsolidatedVersions() for callers that need only that one.
+   */
+  async findConsolidatedCelex(
+    docType: string,
+    year: number,
+    number: number,
+  ): Promise<string | null> {
+    return (await this.findConsolidatedVersions(docType, year, number)).current;
+  }
+
+  /**
    * Fetches the consolidated (currently applicable) version of an EU legal act.
-   * Step 1: Find consolidated CELEX ID via SPARQL.
+   * Step 1: Find the consolidated CELEX ID dated today or earlier via SPARQL;
+   *         the earliest future-dated one (if any) is returned alongside.
    * Step 2: Fetch document from Cellar REST (same endpoint as fetchDocument).
    */
   async fetchConsolidated(
@@ -1623,11 +1728,26 @@ export class CellarClient {
     year: number,
     number: number,
     language: string,
-  ): Promise<{ content: string; eliUrl: string; consolidatedCelex: string }> {
-    // Step 1: Find consolidated CELEX ID
-    const consolidatedCelex = await this.findConsolidatedCelex(docType, year, number);
+  ): Promise<{
+    content: string;
+    eliUrl: string;
+    consolidatedCelex: string;
+    upcomingConsolidatedCelex: string | null;
+  }> {
+    // Step 1: Find the consolidated CELEX ID that applies today
+    const { current: consolidatedCelex, upcoming: upcomingConsolidatedCelex } =
+      await this.findConsolidatedVersions(docType, year, number);
 
     if (!consolidatedCelex) {
+      const upcomingStamp = upcomingConsolidatedCelex
+        ? consolidatedCelexStamp(upcomingConsolidatedCelex)
+        : null;
+      if (upcomingConsolidatedCelex && upcomingStamp) {
+        throw new Error(
+          `No consolidated version of ${docType}/${year}/${number} applies yet: the earliest consolidation (${upcomingConsolidatedCelex}) is dated ${stampToIsoDate(upcomingStamp)}, which is in the future. ` +
+            'Use eurlex_fetch with the CELEX ID for the original OJ version.',
+        );
+      }
       throw new Error(
         `No consolidated version available for ${docType}/${year}/${number}. ` +
           'Use eurlex_fetch with the CELEX ID for the original OJ version.',
@@ -1643,7 +1763,7 @@ export class CellarClient {
     });
 
     const eliUrl = `http://data.europa.eu/eli/${docType}/${year}/${number}`;
-    return { content, eliUrl, consolidatedCelex };
+    return { content, eliUrl, consolidatedCelex, upcomingConsolidatedCelex };
   }
 }
 
