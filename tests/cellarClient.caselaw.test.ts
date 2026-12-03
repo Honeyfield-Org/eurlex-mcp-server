@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { CellarClient } from '../src/services/cellarClient.js'
+import { CellarClient, hyphenVariants } from '../src/services/cellarClient.js'
 import type { CaseLawQueryParams } from '../src/types.js'
 
 const mockFetch = vi.fn()
@@ -285,5 +285,59 @@ describe('caseLawQuery()', () => {
     const [, options] = mockFetch.mock.calls[0] as [string, RequestInit]
     expect(options.body).toContain('FILTER(STR(?ecli) = "ECLI:EU:C:2014:317")')
     expect(options.body).not.toContain('ecli:eu:c:2014:317')
+  })
+})
+
+// ===========================================================================
+// Issue #87 — case-number queries must not depend on the hyphen character
+// ===========================================================================
+describe('buildCaseLawQuery() – hyphen-insensitive title query (issue #87)', () => {
+  const client = new CellarClient()
+  const ASCII = '-'
+  const HYPHEN = '‐'
+  const NB_HYPHEN = '‑'
+
+  const containsClause = (text: string) => `CONTAINS(LCASE(STR(?title)), LCASE("${text}"))`
+
+  it('CL-H1 – an ASCII hyphen query also matches U+2010 and U+2011 titles', () => {
+    const sparql = client.buildCaseLawQuery(params({ query: 'C-131/12' }))
+    expect(sparql).toContain(
+      `FILTER(${containsClause(`C${ASCII}131/12`)} || ${containsClause(`C${HYPHEN}131/12`)} || ${containsClause(`C${NB_HYPHEN}131/12`)})`,
+    )
+  })
+
+  it('CL-H2 – a non-breaking-hyphen query (U+2011) also matches the ASCII form', () => {
+    const sparql = client.buildCaseLawQuery(params({ query: `C${NB_HYPHEN}311/18` }))
+    expect(sparql).toContain(containsClause(`C${ASCII}311/18`))
+    expect(sparql).toContain(containsClause(`C${NB_HYPHEN}311/18`))
+  })
+
+  it('CL-H3 – every hyphen in the query is replaced uniformly', () => {
+    const sparql = client.buildCaseLawQuery(params({ query: `C-${NB_HYPHEN}x` }))
+    expect(sparql).toContain(containsClause('C--x'))
+    expect(sparql).toContain(containsClause(`C${NB_HYPHEN}${NB_HYPHEN}x`))
+    expect(sparql).not.toContain(containsClause(`C-${NB_HYPHEN}x`))
+  })
+
+  it('CL-H4 – a query without a hyphen keeps the single CONTAINS filter', () => {
+    const sparql = client.buildCaseLawQuery(params({ query: 'Schrems' }))
+    expect(sparql).toContain(`FILTER(${containsClause('Schrems')})`)
+    expect(sparql).not.toContain('||')
+  })
+
+  it('CL-H5 – variants are still SPARQL-escaped', () => {
+    const sparql = client.buildCaseLawQuery(params({ query: 'C-1/"x' }))
+    expect(sparql).toContain(containsClause('C-1/\\"x'))
+    expect(sparql).toContain(containsClause(`C${NB_HYPHEN}1/\\"x`))
+  })
+})
+
+describe('hyphenVariants()', () => {
+  it('HV1 – returns the input unchanged when it holds no hyphen', () => {
+    expect(hyphenVariants('Schrems')).toEqual(['Schrems'])
+  })
+
+  it('HV2 – returns one variant per hyphen character, ASCII first', () => {
+    expect(hyphenVariants('C‑131/12')).toEqual(['C-131/12', 'C‐131/12', 'C‑131/12'])
   })
 })

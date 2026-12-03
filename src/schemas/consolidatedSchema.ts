@@ -124,4 +124,10 @@ export const consolidatedOutputSchema = z.object({
     .string()
     .nullable()
     .describe('ISO date from the CELEX "-YYYYMMDD" suffix, or null when absent'),
+  upcoming_consolidation_date: z
+    .string()
+    .nullable()
+    .describe(
+      'ISO date of the next consolidation, already published but dated after today (amendments that do not apply yet), or null when there is none. Its text is NOT returned.',
+    ),
 });

@@ -206,6 +206,7 @@ describe('handleEurlexConsolidated()', () => {
       'eli_url',
       'consolidated_celex',
       'consolidation_date',
+      'upcoming_consolidation_date',
     ]
     for (const key of requiredKeys) {
       expect(parsed).toHaveProperty(key)
@@ -381,5 +382,45 @@ describe('handleEurlexConsolidated() — celex_id input', () => {
 
     expect(result.isError).toBe(true)
     expect(mockFetchConsolidated).not.toHaveBeenCalled()
+  })
+})
+
+describe('handleEurlexConsolidated() – upcoming consolidation (issue #85)', () => {
+  const input = {
+    celex_id: '32013L0034',
+    language: 'ENG',
+    format: 'plain' as const,
+    max_chars: 20000,
+    offset: 0,
+  }
+
+  it('CO-UP1 – upcoming_consolidation_date is parsed from the upcoming consolidated CELEX', async () => {
+    mockFetchConsolidated.mockResolvedValueOnce({
+      content: '<p>Content</p>',
+      eliUrl: 'http://data.europa.eu/eli/dir/2013/34',
+      consolidatedCelex: '02013L0034-20260318',
+      upcomingConsolidatedCelex: '02013L0034-20270130',
+    })
+
+    const result = await handleEurlexConsolidated(input)
+
+    expect(result.structuredContent).toMatchObject({
+      consolidated_celex: '02013L0034-20260318',
+      consolidation_date: '2026-03-18',
+      upcoming_consolidation_date: '2027-01-30',
+    })
+  })
+
+  it('CO-UP2 – upcoming_consolidation_date is null when no future consolidation exists', async () => {
+    mockFetchConsolidated.mockResolvedValueOnce({
+      content: '<p>Content</p>',
+      eliUrl: 'http://data.europa.eu/eli/dir/2013/34',
+      consolidatedCelex: '02013L0034-20260318',
+      upcomingConsolidatedCelex: null,
+    })
+
+    const result = await handleEurlexConsolidated(input)
+
+    expect(result.structuredContent).toMatchObject({ upcoming_consolidation_date: null })
   })
 })
