@@ -52,9 +52,11 @@ export const EUROVOC_LABEL_CACHE_MAX_ENTRIES = 500;
 export const CONSOLIDATED_CELEX_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 export const CONSOLIDATED_CELEX_CACHE_MAX_ENTRIES = 500;
 
-// Upper bound on the consolidated versions listed per act (issue #85). Acts
-// typically have a few dozen consolidations; the cap only guards the query.
-export const CONSOLIDATED_VERSIONS_LIMIT = 1000;
+// Upper bound on the consolidated versions listed per act (issue #85). The
+// list is newest first, so a cap only drops the oldest versions, which never
+// decide which one applies today. 100 is the shape verified live on
+// 2026-12-03 (Accounting Directive: 9 versions).
+export const CONSOLIDATED_VERSIONS_LIMIT = 100;
 // Consolidation dates ("-YYYYMMDD" CELEX suffix) are EU calendar dates, so
 // "today" is taken in Brussels time when deciding which version applies.
 export const CONSOLIDATION_TIME_ZONE = 'Europe/Brussels';
