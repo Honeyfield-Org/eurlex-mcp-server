@@ -1641,23 +1641,28 @@ export class CellarClient {
     if (cached !== undefined) return cached;
 
     const typeLetter = CellarClient.DOC_TYPE_CELEX_MAP[docType] ?? 'R';
-    const celexBody = `0${year}${typeLetter}${String(number).padStart(4, '0')}`;
+    const paddedNumber = String(number).padStart(4, '0');
+    const baseCelex = `3${year}${typeLetter}${paddedNumber}`;
+    const celexBody = `0${year}${typeLetter}${paddedNumber}`;
 
-    // Anchored regex instead of a bare STRSTARTS prefix: a 4-digit number like
-    // 0679 must NOT match a longer document number (e.g. 06791). The consolidated
-    // CELEX is either the bare body or the body plus a "-YYYYMMDD" consolidation
-    // date suffix. year/typeLetter/number are Zod-validated numbers/enums (not
-    // user-controlled free text), so no escaping is required.
-    const celexRegex = `^${celexBody}(-[0-9]{8})?$`;
-
+    // Anchored on the base act, NOT a REGEX over every CELEX literal in Cellar:
+    // that full scan was intermittently slow and, on 2026-12-03, timed out on
+    // every call (504 / 30s) while anchored queries stayed fast.
+    // cdm:act_consolidated_consolidates_resource_legal links each consolidated
+    // version to the act it consolidates — and also to the acts that act amends
+    // (e.g. AI Act → 02018R1139-…), so the STRSTARTS filter keeps this act's
+    // own versions. year/typeLetter/number are Zod-validated numbers/enums
+    // (not user-controlled free text), so no escaping is required.
     const sparql = [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
-      // No SELECT DISTINCT: it defeats Virtuoso's ORDER BY + LIMIT plan on this
-      // REGEX scan and the query times out (v2.4.6 regression, probed live
-      // 2026-12-03). Duplicates are collapsed client-side below.
+      // No SELECT DISTINCT (it slowed the old REGEX scan); duplicates are
+      // collapsed client-side below.
       `SELECT ?celex WHERE {`,
-      `  ?work cdm:resource_legal_id_celex ?celex .`,
-      `  FILTER(REGEX(STR(?celex), "${celexRegex}"))`,
+      `  ?base cdm:resource_legal_id_celex ?baseCelex .`,
+      `  FILTER(STR(?baseCelex) = "${baseCelex}")`,
+      `  ?cons cdm:act_consolidated_consolidates_resource_legal ?base .`,
+      `  ?cons cdm:resource_legal_id_celex ?celex .`,
+      `  FILTER(STRSTARTS(STR(?celex), "${celexBody}"))`,
       `}`,
       // Invariant: the "-YYYYMMDD" suffix sorts lexicographically, so DESC
       // order is newest consolidation first (a bare body sorts last).
@@ -1668,11 +1673,14 @@ export class CellarClient {
     const data = await this.executeSparql<{
       results: { bindings: { celex: { value: string } }[] };
     }>(sparql);
+    // STRSTARTS alone would also admit a longer document number (0679 →
+    // 06791): keep only the bare body or the body plus a "-YYYYMMDD" date.
     // Dedup and re-sort client-side so the newest-first invariant does not
     // depend on the endpoint honouring ORDER BY.
-    const result = [...new Set(data.results.bindings.map((binding) => binding.celex.value))].sort(
-      (a, b) => (a < b ? 1 : a > b ? -1 : 0),
-    );
+    const ownVersion = new RegExp(`^${celexBody}(-\\d{8})?$`);
+    const result = [...new Set(data.results.bindings.map((binding) => binding.celex.value))]
+      .filter((celex) => ownVersion.test(celex))
+      .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
     this.consolidatedCelexCache.set(cacheKey, result);
     return result;
   }

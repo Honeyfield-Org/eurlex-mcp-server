@@ -301,7 +301,10 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   CELEX (`0…-YYYYMMDD`) before its amendments apply (e.g. `02013L0034-20270130`,
   seen 2026-11-24). `eurlex_consolidated` lists all versions and picks the newest
   dated today or earlier (Brussels date); the list is cached, the date choice is
-  made per call (#85).
+  made per call (#85). The list is anchored on the base act via
+  `cdm:act_consolidated_consolidates_resource_legal` (which also links the acts
+  it amends, hence the prefix filter); a `REGEX` over every CELEX literal timed
+  out live on 2026-12-03.
 - **Case-number hyphens vary**: titles spell case numbers with U+002D or U+2011
   (`C‑131/12` Google Spain vs `C-311/18` Schrems II). `eurlex_case_law` ORs the
   hyphen variants of a `query` (`hyphenVariants`, #87).
