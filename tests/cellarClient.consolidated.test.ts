@@ -363,6 +363,22 @@ describe('findConsolidatedVersions() – issue #85', () => {
     expect(versions).toEqual({ current: '02013L0034', upcoming: null })
   })
 
+  it('CO-F6b – duplicate CELEX bindings are collapsed client-side', async () => {
+    mockFetch.mockResolvedValueOnce(
+      mockSparqlCelexListResponse([
+        '02013L0034-20260318',
+        '02013L0034-20260318',
+        '02013L0034-20250101',
+      ]),
+    )
+
+    const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
+    expect(await client.listConsolidatedCelexes('dir', 2013, 34)).toEqual([
+      '02013L0034-20260318',
+      '02013L0034-20250101',
+    ])
+  })
+
   it('CO-F7 – only future consolidations: current is null, upcoming is set', async () => {
     mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(['02026R9999-20270601']))
 

@@ -1652,7 +1652,10 @@ export class CellarClient {
 
     const sparql = [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
-      `SELECT DISTINCT ?celex WHERE {`,
+      // No SELECT DISTINCT: it defeats Virtuoso's ORDER BY + LIMIT plan on this
+      // REGEX scan and the query times out (v2.4.6 regression, probed live
+      // 2026-12-03). Duplicates are collapsed client-side below.
+      `SELECT ?celex WHERE {`,
       `  ?work cdm:resource_legal_id_celex ?celex .`,
       `  FILTER(REGEX(STR(?celex), "${celexRegex}"))`,
       `}`,
@@ -1665,11 +1668,11 @@ export class CellarClient {
     const data = await this.executeSparql<{
       results: { bindings: { celex: { value: string } }[] };
     }>(sparql);
-    // Re-sort client-side so the newest-first invariant does not depend on the
-    // endpoint honouring ORDER BY.
-    const result = data.results.bindings
-      .map((binding) => binding.celex.value)
-      .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+    // Dedup and re-sort client-side so the newest-first invariant does not
+    // depend on the endpoint honouring ORDER BY.
+    const result = [...new Set(data.results.bindings.map((binding) => binding.celex.value))].sort(
+      (a, b) => (a < b ? 1 : a > b ? -1 : 0),
+    );
     this.consolidatedCelexCache.set(cacheKey, result);
     return result;
   }

@@ -250,7 +250,10 @@ describe('findConsolidatedCelex() – anchored regex', () => {
     // invariant preserved: newest consolidation is lexicographically largest.
     // All versions are listed (issue #85) so future-dated ones can be skipped.
     expect(body).toContain('ORDER BY DESC(?celex)')
-    expect(body).toContain('LIMIT 1000')
+    expect(body).toContain('LIMIT 100')
+    // SELECT DISTINCT defeats Virtuoso's ORDER BY + LIMIT plan on the REGEX scan
+    // and times out live (v2.4.6 regression, 2026-12-03). Dedup is client-side.
+    expect(body).not.toContain('DISTINCT')
   })
 
   it('T2-5b – zero-pads the number to 4 digits in the regex', async () => {
