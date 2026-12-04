@@ -43,6 +43,13 @@ export const MAX_RETRIES = RETRY_DELAYS_MS.length;
 // {4,30} — supports parenthesized corrigenda suffixes, e.g. 32023D2454(02)
 export const CELEX_REGEX = /^\d[A-Z0-9()]{4,30}$/;
 
+// CELEX_REGEX, or the CELEX of a consolidated version: sector 0 plus a
+// "-YYYYMMDD" suffix, e.g. "02016R0679-20160504" (issue #86). Only the tools
+// that read a document's text (eurlex_fetch, eurlex_structure) accept it;
+// Cellar serves a consolidated version through the same REST path as any
+// other CELEX. The hyphen and digits are safe in that URI path segment.
+export const DOCUMENT_CELEX_REGEX = /^(?:\d[A-Z0-9()]{4,30}|0[A-Z0-9()]{4,30}-\d{8})$/;
+
 // In-memory TTL caches on CellarClient (Task 6). Expiry is checked on read
 // only — no background timers. Errors are never cached; legitimate "not
 // found" (null) results ARE cached, since re-querying Cellar for the same

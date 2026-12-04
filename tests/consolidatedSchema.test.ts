@@ -125,3 +125,20 @@ describe('consolidatedInputSchema (celex_id XOR doc_type+year+number)', () => {
     expect(() => consolidatedInputSchema.parse({ celex_id: '32016R0679', year: 2016 })).toThrow()
   })
 })
+
+describe('consolidatedSchema – date (issue #86)', () => {
+  it('CO-DS1 – accepts a YYYY-MM-DD date, including leap days', () => {
+    expect(consolidatedSchema.parse({ celex_id: '32016R0679', date: '2018-05-25' }).date).toBe('2018-05-25')
+    expect(consolidatedSchema.parse({ celex_id: '32016R0679', date: '2024-02-29' }).date).toBe('2024-02-29')
+  })
+
+  it('CO-DS2 – date is optional', () => {
+    expect(consolidatedSchema.parse({ celex_id: '32016R0679' }).date).toBeUndefined()
+  })
+
+  it('CO-DS3 – rejects other formats and impossible dates', () => {
+    for (const date of ['2018-5-25', '25.05.2018', '20180525', '2018-05-25T00:00:00Z', '2023-02-29', '2018-13-01', '2018-04-31']) {
+      expect(() => consolidatedSchema.parse({ celex_id: '32016R0679', date }), date).toThrow()
+    }
+  })
+})

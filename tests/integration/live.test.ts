@@ -209,6 +209,28 @@ describe('Phase 5 – Live Validation', () => {
     )
   }, TIMEOUT)
 
+  // ID-LIVE-4 (#86 probe, 2026-12-04): a consolidated version has its own dated
+  // ELI without "/oj"; it resolves to the consolidated CELEX.
+  it('ID-LIVE-4: a dated ELI resolves to the consolidated CELEX', async () => {
+    expect(
+      await client.resolveEliToCelex('http://data.europa.eu/eli/dir/2015/2366/2025-01-17')
+    ).toBe('02015L2366-20250117')
+    expect(await client.resolveEliToCelex('reg/2016/679/2016-05-04')).toBe('02016R0679-20160504')
+  }, TIMEOUT)
+
+  // CON-LIVE-2 (#86): eurlex_consolidated with an as-of date returns the PSD2
+  // version that applied then (versions 2015-12-23, 2024-04-08, 2025-01-17), and
+  // the consolidated CELEX is fetchable through the plain document path.
+  it('CON-LIVE-2: fetchConsolidated with a date picks the version that applied then', async () => {
+    const result = await client.fetchConsolidated('dir', 2015, 2366, 'ENG', '2020-03-01')
+    expect(result.consolidatedCelex).toBe('02015L2366-20151223')
+    expect(result.upcomingConsolidatedCelex).toBe('02015L2366-20240408')
+    expect(result.eliUrl).toBe('http://data.europa.eu/eli/dir/2015/2366/2015-12-23')
+
+    const viaFetch = await client.fetchDocument('02015L2366-20151223', 'ENG')
+    expect(stripHtml(viaFetch)).toBe(stripHtml(result.content))
+  }, TIMEOUT)
+
   // CL-LIVE-1 (Task 3): ECLI lookup — Google Spain by ECLI resolves to CELEX
   // 62012CJ0131 with type JUDG. Exercises the cdm:case-law_ecli anchor.
   it('CL-LIVE-1: caseLawQuery by ECLI finds Google Spain (62012CJ0131)', async () => {

@@ -338,3 +338,38 @@ describe('handleEurlexFetch()', () => {
     expect(mockFetchDocument).not.toHaveBeenCalled()
   })
 })
+
+describe('handleEurlexFetch() – consolidated versions (issue #86)', () => {
+  it('FT-CX1 – fetches a consolidated CELEX verbatim from Cellar REST', async () => {
+    mockFetchDocument.mockResolvedValueOnce('<p>Consolidated</p>')
+
+    const result = await handleEurlexFetch({
+      celex_id: '02016R0679-20160504',
+      language: 'ENG',
+      format: 'plain',
+      max_chars: 20000,
+      offset: 0,
+    })
+
+    const out = result.structuredContent as FetchResult
+    expect(mockFetchDocument).toHaveBeenCalledWith('02016R0679-20160504', 'ENG')
+    expect(out.celex_id).toBe('02016R0679-20160504')
+    expect(out.source_url).toBe(`${CELLAR_REST_BASE}/02016R0679-20160504`)
+  })
+
+  it('FT-CX2 – a dated ELI is resolved and its consolidated CELEX fetched', async () => {
+    mockResolveCelexId.mockResolvedValueOnce('02015L2366-20250117')
+    mockFetchDocument.mockResolvedValueOnce('<p>PSD2</p>')
+
+    const result = await handleEurlexFetch({
+      eli: 'http://data.europa.eu/eli/dir/2015/2366/2025-01-17',
+      language: 'ENG',
+      format: 'plain',
+      max_chars: 20000,
+      offset: 0,
+    })
+
+    expect(mockFetchDocument).toHaveBeenCalledWith('02015L2366-20250117', 'ENG')
+    expect((result.structuredContent as FetchResult).celex_id).toBe('02015L2366-20250117')
+  })
+})

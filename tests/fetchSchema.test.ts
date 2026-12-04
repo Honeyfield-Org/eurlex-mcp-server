@@ -76,3 +76,15 @@ describe('fetchSchema', () => {
     )
   })
 })
+
+describe('fetchSchema – consolidated CELEX (issue #86)', () => {
+  it('F-CX1 – accepts a consolidated CELEX with a -YYYYMMDD suffix', () => {
+    expect(fetchSchema.parse({ celex_id: '02016R0679-20160504' }).celex_id).toBe('02016R0679-20160504')
+  })
+
+  it('F-CX2 – rejects other hyphenated forms', () => {
+    for (const celex_id of ['02016R0679-2016', '02016R0679-20160504-1', '32016R0679-', '0-20160504', '62012CJ0131-20200101', '32016R0679-20160504']) {
+      expect(() => fetchSchema.parse({ celex_id }), celex_id).toThrow(ZodError)
+    }
+  })
+})

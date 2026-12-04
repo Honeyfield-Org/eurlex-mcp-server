@@ -54,6 +54,11 @@ const ELI_EXAMPLES =
 
 const OJ_EXAMPLES = 'Example: "OJ:L_202401689" (AI Act).';
 
+/** True for a "YYYY-MM-DD" ELI segment: the date of a consolidated version. */
+export function isEliVersionDate(segment: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(segment);
+}
+
 /**
  * Normalizes an ELI (full URL or short `type/year/number` form) to the canonical
  * literal stored in `cdm:resource_legal_eli`, i.e. an absolute
@@ -76,8 +81,12 @@ export function normalizeEliToCanonicalUri(input: string): string {
   }
 
   // The base-act ELI in Cellar always ends in "/oj"; add it for the short form.
+  // A dated ELI names a consolidated version instead, stored with its date as
+  // the last segment (probed 2026-12-04: "eli/dir/2015/2366/2025-01-17" ->
+  // CELEX 02015L2366-20250117, issue #86), so it gets no suffix.
   const segments = path.split('/');
-  if (segments[segments.length - 1].toLowerCase() !== 'oj') {
+  const last = segments[segments.length - 1];
+  if (last.toLowerCase() !== 'oj' && !isEliVersionDate(last)) {
     path = `${path}/oj`;
   }
 

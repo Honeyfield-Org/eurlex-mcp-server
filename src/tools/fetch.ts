@@ -59,7 +59,7 @@ export function registerFetchTool(server: McpServer): void {
     'eurlex_fetch',
     {
       description:
-        'Fetches the full text of an EU legal act. Identify it by celex_id (e.g. "32024R1689"), by eli (e.g. "reg/2016/679" or a full ELI URL), or by oj_ref (post-2023 Official Journal reference, e.g. "OJ:L_202401689") — provide exactly one. Paginate long documents with offset and max_chars: pass the previous response\'s next_offset to continue reading until it is null.',
+        'Fetches the full text of an EU legal act. Identify it by celex_id (e.g. "32024R1689"), by eli (e.g. "reg/2016/679" or a full ELI URL), or by oj_ref (post-2023 Official Journal reference, e.g. "OJ:L_202401689") — provide exactly one. A celex_id or eli identifies the original Official Journal text; for a consolidated version pass its CELEX (e.g. "02016R0679-20160504", the consolidated_celex from eurlex_consolidated) or its dated ELI. Paginate long documents with offset and max_chars: pass the previous response\'s next_offset to continue reading until it is null.',
       inputSchema: fetchSchema.shape,
       outputSchema: fetchOutputSchema.shape,
       annotations: {

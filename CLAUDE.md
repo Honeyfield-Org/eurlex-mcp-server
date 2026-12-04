@@ -72,7 +72,7 @@ src/
 ├── server.ts             # createServer(): server instructions + registers 12 tools + the guide prompt
 ├── instructions.ts       # SERVER_INSTRUCTIONS sent on initialize (< 2048 chars, Claude Code truncates)
 ├── version.ts            # Shared VERSION constant (from package.json)
-├── constants.ts          # Endpoints, timeouts, cache TTLs, CELEX_REGEX, RESOURCE_TYPES, SPARQL limits
+├── constants.ts          # Endpoints, timeouts, cache TTLs, CELEX_REGEX / DOCUMENT_CELEX_REGEX, RESOURCE_TYPES, SPARQL limits
 ├── languages.ts          # EU_LANGUAGES (24) — single source of truth; LANGUAGE_ENUM, LANGUAGE_ISO_MAP, DEFAULT_LANGUAGE
 ├── countries.ts          # EU member states (27) — single source of truth; alpha2↔alpha3, COUNTRY_ENUM
 ├── types.ts              # ToolResult<T> + per-tool output/param types
@@ -264,7 +264,7 @@ a Cellar 3-letter code (default `ENG`, or `EURLEX_DEFAULT_LANGUAGE` if set — s
 | `eurlex_metadata` | Structured metadata (dates, in-force, authors, legal basis, EuroVoc, directory codes) |
 | `eurlex_citations` | Citation graph — cites / cited_by / both |
 | `eurlex_by_eurovoc` | Thematic search by EuroVoc concept (label or URI) |
-| `eurlex_consolidated` | Consolidated text that applies today (sector-3 acts) |
+| `eurlex_consolidated` | Consolidated text that applies today or on a `date` (sector-3 acts) |
 | `eurlex_case_law` | CJEU judgments / orders / AG opinions (sector 6) |
 | `eurlex_transposition` | National implementing measures for a directive (sector 7) |
 | `eurlex_structure` | Document outline with plain-text offsets |
@@ -312,7 +312,13 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   made per call (#85). The list is anchored on the base act via
   `cdm:act_consolidated_consolidates_resource_legal` (which also links the acts
   it amends, hence the prefix filter); a `REGEX` over every CELEX literal timed
-  out live on 2026-12-03.
+  out live on 2026-12-03. The version date is EUR-Lex's "start date" (the day
+  the latest included amendment applies), so `date` (#86) picks the newest
+  version dated on or before it from the same cached list — no extra query.
+- **Consolidated versions are fetchable like any CELEX**: Cellar REST serves
+  `0…-YYYYMMDD` through the same path, so `eurlex_fetch`/`eurlex_structure`
+  accept it (`DOCUMENT_CELEX_REGEX`). Each version also carries a dated ELI
+  (`eli/dir/2015/2366/2025-01-17`, no `/oj`), resolved by exact match only.
 - **Case-number hyphens vary**: titles spell case numbers with U+002D or U+2011
   (`C‑131/12` Google Spain vs `C-311/18` Schrems II). `eurlex_case_law` ORs the
   hyphen variants of a `query` (`hyphenVariants`, #87).

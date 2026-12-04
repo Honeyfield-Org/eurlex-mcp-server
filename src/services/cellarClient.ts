@@ -42,7 +42,11 @@ import { sortDedupSlice } from '../utils.js';
 
 import { parseNoticeEffectDates } from './cellarNotice.js';
 import { selectEntryIntoForce } from './effectDates.js';
-import { normalizeEliToCanonicalUri, normalizeOjRefToResourceUri } from './identifiers.js';
+import {
+  isEliVersionDate,
+  normalizeEliToCanonicalUri,
+  normalizeOjRefToResourceUri,
+} from './identifiers.js';
 import { parseCitingParagraphs, parseProvision, provisionRegex } from './provision.js';
 import { TtlCache } from './ttlCache.js';
 
@@ -1657,6 +1661,15 @@ export class CellarClient {
 
     const bindings = data.results.bindings;
     if (bindings.length === 0) {
+      const lastSegment = canonical.slice(canonical.lastIndexOf('/') + 1);
+      if (isEliVersionDate(lastSegment)) {
+        throw new Error(
+          `Could not resolve ELI "${eli}" (${canonical}) to a CELEX ID: no consolidated version has this ELI ` +
+            `(wrong act, or no consolidation of it dated exactly ${lastSegment}). ` +
+            'A dated ELI resolves only on the exact date of a consolidated version. For the version that applied on a given date, ' +
+            'call eurlex_consolidated with date set to that date; its consolidated_celex works as celex_id in eurlex_fetch and eurlex_structure.',
+        );
+      }
       throw new Error(
         `Could not resolve ELI "${eli}" (${canonical}) to a CELEX ID: no matching EU act found. ` +
           'Examples: "reg/2016/679" (GDPR), "dir/2022/2555" (NIS2).',
@@ -1769,34 +1782,52 @@ export class CellarClient {
   }
 
   /**
-   * Splits an act's consolidations into the one that applies today and the
-   * next one dated after today (issue #85).
+   * Splits an act's consolidations into the one that applies on the as-of
+   * date and the next one dated after it (issues #85, #86).
    *
-   * - `current`: the newest consolidation dated today or earlier ("today" in
-   *   Brussels, see CONSOLIDATION_TIME_ZONE). An undated bare CELEX counts as
-   *   current. `null` when there is none, e.g. every consolidation is dated in
-   *   the future.
-   * - `upcoming`: the earliest consolidation dated after today, or `null`.
+   * The date of a consolidated version is the date from which the latest
+   * amendment it includes applies (EUR-Lex "start date"), so the newest
+   * version dated on or before a day is the one that applied on that day.
+   *
+   * - `asOf`: the date used, "YYYY-MM-DD" — the `asOfDate` argument, or today
+   *   in Brussels (see CONSOLIDATION_TIME_ZONE) when it is omitted.
+   * - `current`: the newest consolidation dated on or before `asOf`, or `null`
+   *   when there is none (every consolidation is dated later). Without an
+   *   `asOfDate` an undated bare CELEX counts as current; with one it is never
+   *   picked, because its date is unknown.
+   * - `upcoming`: the earliest consolidation dated after `asOf`, or `null`.
+   *
+   * Every as-of date is served from the same cached version list.
    */
   async findConsolidatedVersions(
     docType: string,
     year: number,
     number: number,
-  ): Promise<{ current: string | null; upcoming: string | null }> {
+    asOfDate?: string,
+  ): Promise<{ current: string | null; upcoming: string | null; asOf: string }> {
     const all = await this.listConsolidatedCelexes(docType, year, number);
-    const today = consolidationDateStamp(this.now());
+    const asOfStamp =
+      asOfDate !== undefined ? asOfDate.replace(/-/g, '') : consolidationDateStamp(this.now());
+    const asOf = stampToIsoDate(asOfStamp);
 
     let upcoming: string | null = null;
     for (const celex of all) {
       const stamp = consolidatedCelexStamp(celex);
-      if (stamp !== null && stamp > today) {
-        // Newest-first order: the last future one seen is the earliest.
+      if (stamp === null) {
+        // Undated bare CELEX: sorts last, so it is only reached when no dated
+        // version qualifies. Its date is unknown, so it cannot answer an
+        // explicit as-of date.
+        if (asOfDate !== undefined) continue;
+        return { current: celex, upcoming, asOf };
+      }
+      if (stamp > asOfStamp) {
+        // Newest-first order: the last later one seen is the earliest.
         upcoming = celex;
         continue;
       }
-      return { current: celex, upcoming };
+      return { current: celex, upcoming, asOf };
     }
-    return { current: null, upcoming };
+    return { current: null, upcoming, asOf };
   }
 
   /**
@@ -1812,9 +1843,11 @@ export class CellarClient {
   }
 
   /**
-   * Fetches the consolidated (currently applicable) version of an EU legal act.
-   * Step 1: Find the consolidated CELEX ID dated today or earlier via SPARQL;
-   *         the earliest future-dated one (if any) is returned alongside.
+   * Fetches the consolidated version of an EU legal act that applies on
+   * `asOfDate` ("YYYY-MM-DD"), or today when it is omitted.
+   * Step 1: Find the consolidated CELEX ID dated on or before that date via
+   *         SPARQL (cached list); the earliest later one (if any) is returned
+   *         alongside.
    * Step 2: Fetch document from Cellar REST (same endpoint as fetchDocument).
    */
   async fetchConsolidated(
@@ -1822,20 +1855,42 @@ export class CellarClient {
     year: number,
     number: number,
     language: string,
+    asOfDate?: string,
   ): Promise<{
     content: string;
     eliUrl: string;
     consolidatedCelex: string;
     upcomingConsolidatedCelex: string | null;
+    asOf: string;
   }> {
-    // Step 1: Find the consolidated CELEX ID that applies today
-    const { current: consolidatedCelex, upcoming: upcomingConsolidatedCelex } =
-      await this.findConsolidatedVersions(docType, year, number);
+    // Step 1: Find the consolidated CELEX ID that applies on the as-of date
+    const {
+      current: consolidatedCelex,
+      upcoming: upcomingConsolidatedCelex,
+      asOf,
+    } = await this.findConsolidatedVersions(docType, year, number, asOfDate);
 
     if (!consolidatedCelex) {
       const upcomingStamp = upcomingConsolidatedCelex
         ? consolidatedCelexStamp(upcomingConsolidatedCelex)
         : null;
+      if (upcomingConsolidatedCelex && upcomingStamp && asOfDate !== undefined) {
+        throw new Error(
+          `No consolidated version of ${docType}/${year}/${number} is dated on or before ${asOf}: the earliest consolidation (${upcomingConsolidatedCelex}) is dated ${stampToIsoDate(upcomingStamp)}. ` +
+            'EUR-Lex may not hold consolidations for earlier periods. Use eurlex_fetch with the CELEX ID for the original OJ version.',
+        );
+      }
+      if (asOfDate !== undefined) {
+        const undated = (await this.listConsolidatedCelexes(docType, year, number)).find(
+          (celex) => consolidatedCelexStamp(celex) === null,
+        );
+        if (undated) {
+          throw new Error(
+            `The only consolidated version of ${docType}/${year}/${number} (${undated}) is undated, so it cannot be matched to ${asOf}. ` +
+              'Call eurlex_consolidated without date to read it, or eurlex_fetch with the CELEX ID for the original OJ version.',
+          );
+        }
+      }
       if (upcomingConsolidatedCelex && upcomingStamp) {
         throw new Error(
           `No consolidated version of ${docType}/${year}/${number} applies yet: the earliest consolidation (${upcomingConsolidatedCelex}) is dated ${stampToIsoDate(upcomingStamp)}, which is in the future. ` +
@@ -1856,8 +1911,14 @@ export class CellarClient {
       notAcceptableError: `Consolidated document ${consolidatedCelex} is not available in XHTML format. Older documents may only exist as PDF on EUR-Lex.`,
     });
 
-    const eliUrl = `http://data.europa.eu/eli/${docType}/${year}/${number}`;
-    return { content, eliUrl, consolidatedCelex, upcomingConsolidatedCelex };
+    // Each consolidated version has its own ELI: the act's ELI plus the
+    // version date (probed 2026-12-04: ".../dir/2015/2366/2025-01-17" and
+    // ".../reg/2016/679/2016-05-04" resolve to their consolidated CELEX). An
+    // undated bare CELEX keeps the act's ELI.
+    const actEli = `http://data.europa.eu/eli/${docType}/${year}/${number}`;
+    const versionStamp = consolidatedCelexStamp(consolidatedCelex);
+    const eliUrl = versionStamp ? `${actEli}/${stampToIsoDate(versionStamp)}` : actEli;
+    return { content, eliUrl, consolidatedCelex, upcomingConsolidatedCelex, asOf };
   }
 }
 
