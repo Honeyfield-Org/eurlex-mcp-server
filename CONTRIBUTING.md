@@ -48,7 +48,8 @@ src/
     cellarClient.ts  # ALL SPARQL + REST calls, retry, TTL caches, escapeSparqlString
     …                # Pure helpers (identifiers, notices, effect dates, TTL cache)
   prompts/
-    guide.ts         # `eurlex_guide` prompt: CDM cheat sheet + tool overview + search strategy
+    guide.ts         # GUIDE_TEXT + `eurlex_guide` prompt: CDM cheat sheet + tool overview + search strategy
+                     # (src/tools/guide.ts serves the same text as the `eurlex_guide` tool)
 ```
 
 `src/tools/*` stay **thin**: they validate input, call `sharedCellarClient`, and shape the
@@ -218,7 +219,8 @@ Follow the schema → client → handler → registration → docs chain:
    }
    ```
 
-   Use `server.registerTool(...)`; the older `server.tool(...)` overloads are deprecated in
+   Tools that call Cellar set `openWorldHint: true`; only a static tool such as `eurlex_guide`
+   sets it to `false`. Use `server.registerTool(...)`; the older `server.tool(...)` overloads are deprecated in
    the MCP SDK.
 
 4. **Register** the tool in `createServer()` in `src/server.ts`.
@@ -228,6 +230,9 @@ Follow the schema → client → handler → registration → docs chain:
    - the `eurlex_guide` prompt (`src/prompts/guide.ts`),
    - the server instructions (`src/instructions.ts`, routing only, under 2048 characters),
    - `README.md` (tool reference) and the tool table in `CLAUDE.md`.
+
+   `tests/instructions.test.ts` fails if a registered tool is missing from the server
+   instructions or the instructions grow past 2048 characters.
 
    Then add tests for the schema and the handler (see above).
 
