@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { CELEX_REGEX } from '../constants.js';
 import { DEFAULT_LANGUAGE, LANGUAGE_ENUM } from '../languages.js';
+import { parseProvision } from '../services/provision.js';
 
 /**
  * European Case Law Identifier, e.g. "ECLI:EU:C:2014:317" (Google Spain) or
@@ -54,6 +55,14 @@ export const caseLawSchema = z
       .describe(
         'CELEX of a legal act (e.g. "32016R0679" for the GDPR); returns the case law that interprets that act.',
       ),
+    provision: z
+      .string()
+      .min(1)
+      .max(40)
+      .optional()
+      .describe(
+        'Only with related_celex: restrict to rulings tied to one provision of that act, e.g. "17", "17(1)", "17(1)(b)", "7(f)", "3a", "recital 39", or a Cellar code such as "A17P1LB". Matches the provision and everything below it (Article 17 includes 17(1)(b), but not Article 170 or 17a). Uses Cellar\'s provision tags on both links, so rulings that only cite the provision are included and ranked by relevance (see provision_match). The tags are incomplete: rulings from about the last six months are untagged, some are tagged at article level only, and Treaty/Charter articles carry none — for completeness, also query without provision.',
+      ),
     court: z
       .enum(COURTS)
       .default('any')
@@ -105,6 +114,46 @@ export const caseLawInputSchema = caseLawSchema.superRefine((data, ctx) => {
       message: 'Provide at least one search input: query, celex_id, ecli, or related_celex.',
     });
   }
+  if (data.provision !== undefined) {
+    if (data.related_celex === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['provision'],
+        message: 'provision requires related_celex (the act the provision belongs to).',
+      });
+    }
+    if (parseProvision(data.provision) === null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['provision'],
+        message: `Unrecognised provision "${data.provision}". Use an article such as "17", "17(1)", "17(1)(b)", "7(f)" or "3a", "recital 39", or a Cellar code such as "A17P1LB".`,
+      });
+    }
+  }
+});
+
+/** Relevance levels of a provision match, strongest first. */
+export const PROVISION_RELEVANCE = ['subject', 'discussed', 'mentioned'] as const;
+
+const provisionMatchSchema = z.object({
+  relevance: z
+    .enum(PROVISION_RELEVANCE)
+    .describe(
+      'subject = the ruling is tagged as interpreting the provision or cites it in paragraph 1 (where the Court states what the case concerns); discussed = cited in two or more paragraphs; mentioned = cited in one paragraph only.',
+    ),
+  relations: z
+    .array(z.enum(['interprets', 'cites']))
+    .describe('How Cellar links the ruling to the provision'),
+  provisions: z
+    .array(z.string())
+    .describe(
+      'Matched Cellar provision codes, e.g. "A17P1LD" = Article 17(1)(d), "A04PT7" = Article 4(7), "C39" = recital 39',
+    ),
+  citing_paragraphs: z
+    .array(z.number().int())
+    .describe(
+      'Paragraphs of the ruling that cite the provision, ascending (empty if not recorded)',
+    ),
 });
 
 const caseLawEntrySchema = z.object({
@@ -114,6 +163,9 @@ const caseLawEntrySchema = z.object({
   date: z.string().describe('Judgment date (ISO), or "" when absent'),
   type: z.string().describe('Procedure type, e.g. "JUDG", "ORDER", "OPIN_AG"'),
   eurlex_url: z.string(),
+  provision_match: provisionMatchSchema
+    .optional()
+    .describe('Only when provision was given: how the ruling relates to it'),
 });
 
 /** Output of eurlex_case_law: the matching rulings plus their count. */

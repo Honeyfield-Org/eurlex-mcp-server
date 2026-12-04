@@ -60,6 +60,11 @@ export const CONSOLIDATED_VERSIONS_LIMIT = 100;
 // Consolidation dates ("-YYYYMMDD" CELEX suffix) are EU calendar dates, so
 // "today" is taken in Brussels time when deciding which version applies.
 export const CONSOLIDATION_TIME_ZONE = 'Europe/Brussels';
+
+// Row cap for eurlex_case_law with a provision filter (#89). Rows are one per
+// ruling x provision code x link (and x resource type), ranked client-side, so
+// the query fetches all of them rather than an oversampled top-N.
+export const CASE_LAW_PROVISION_ROW_LIMIT = 2000;
 export const METADATA_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 export const METADATA_CACHE_MAX_ENTRIES = 200;
 

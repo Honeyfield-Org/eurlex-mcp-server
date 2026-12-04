@@ -248,6 +248,30 @@ describe('Phase 5 – Live Validation', () => {
     }
   }, TIMEOUT)
 
+  // CL-LIVE-PROV (#89): provision filter on GDPR Art. 17 with type=JUDG — the
+  // combination that timed out before the anchor became a LIMITed subquery.
+  // C-460/20 (62020CJ0460) is tagged as interpreting Art. 17(3)(a); verified
+  // live 2026-12-04.
+  it('CL-LIVE-PROV: caseLawQuery provision=17 ranks GDPR Art. 17 rulings', async () => {
+    const result = await client.caseLawQuery({
+      related_celex: '32016R0679',
+      provision: '17',
+      court: 'COURT_JUSTICE',
+      type: 'JUDG',
+      language: 'ENG',
+      limit: 50,
+    })
+
+    expect(result.total).toBeGreaterThanOrEqual(5)
+    expect(result.results[0].provision_match?.relevance).toBe('subject')
+    const google = result.results.find((r) => r.celex === '62020CJ0460')
+    expect(google?.provision_match?.relations).toContain('interprets')
+    for (const r of result.results) {
+      expect(r.type).toBe('JUDG')
+      for (const code of r.provision_match?.provisions ?? []) expect(code).toMatch(/^A0*17(P|L|SNT|$)/)
+    }
+  }, TIMEOUT)
+
   // CL-LIVE-3 (Task 3): title-substring search — "Schrems" finds the Schrems II
   // judgment (62018CJ0311). Exercises the no-ORDER-BY oversample path on sector 6.
   it('CL-LIVE-3: caseLawQuery title search "Schrems" finds Schrems II (62018CJ0311)', async () => {
