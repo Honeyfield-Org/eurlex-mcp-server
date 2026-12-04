@@ -1,18 +1,27 @@
-import { describe, it, expect } from 'vitest'
-import { readdirSync, readFileSync } from 'fs'
-import { resolve } from 'path'
+import { describe, it, expect, afterAll } from 'vitest'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 
 import { INSTRUCTIONS_MAX_CHARS, SERVER_INSTRUCTIONS } from '../src/instructions.js'
+import { createServer } from '../src/server.js'
 
-// Tool names as registered in src/tools/*.ts — read from source so a new tool
-// that is not mentioned in the instructions fails this test.
-const toolsDir = resolve(__dirname, '../src/tools')
-const registeredTools = readdirSync(toolsDir)
-  .filter((f) => f.endsWith('.ts'))
-  .flatMap((f) => {
-    const src = readFileSync(resolve(toolsDir, f), 'utf-8')
-    return [...src.matchAll(/registerTool\(\s*'(eurlex_\w+)'/g)].map((m) => m[1])
-  })
+const transports: Array<{ close: () => Promise<void> }> = []
+
+afterAll(async () => {
+  for (const t of transports) await t.close().catch(() => {})
+})
+
+/** Tool names as a client sees them in tools/list, however a tool is registered. */
+async function listedToolNames(): Promise<string[]> {
+  const server = createServer()
+  const client = new Client({ name: 'test-client', version: '1.0.0' })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  transports.push(clientTransport, serverTransport)
+  await server.connect(serverTransport)
+  await client.connect(clientTransport)
+  const { tools } = await client.listTools()
+  return tools.map((t) => t.name)
+}
 
 describe('server instructions (#88)', () => {
   it('IN1 – stay under the 2048-character cap (Claude Code truncates silently)', () => {
@@ -20,9 +29,10 @@ describe('server instructions (#88)', () => {
     expect(SERVER_INSTRUCTIONS.length).toBeLessThan(INSTRUCTIONS_MAX_CHARS)
   })
 
-  it('IN2 – name every registered tool', () => {
-    expect(registeredTools.length).toBe(12)
-    for (const name of registeredTools) {
+  it('IN2 – name every tool the server lists', async () => {
+    const names = await listedToolNames()
+    expect(names.length).toBeGreaterThan(0)
+    for (const name of names) {
       expect(SERVER_INSTRUCTIONS, `instructions mention ${name}`).toContain(name)
     }
   })
@@ -35,9 +45,15 @@ describe('server instructions (#88)', () => {
     for (const code of ['CJ', 'TJ', 'CO', 'TO', 'CC']) {
       expect(SERVER_INSTRUCTIONS).toContain(code)
     }
+    // A fallback when the CELEX cannot be derived (joined cases, unknown code).
+    expect(SERVER_INSTRUCTIONS).toContain('eurlex_case_law(query)')
   })
 
   it('IN4 – send the model to eurlex_guide before eurlex_sparql', () => {
     expect(SERVER_INSTRUCTIONS).toMatch(/eurlex_sparql\. Call eurlex_guide first/)
+  })
+
+  it('IN5 – name the pagination input parameter, not only the response field', () => {
+    expect(SERVER_INSTRUCTIONS).toContain('next_offset as offset')
   })
 })

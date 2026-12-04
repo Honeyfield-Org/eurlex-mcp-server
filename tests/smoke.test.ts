@@ -311,13 +311,21 @@ describe('Phase 5 – Smoke Tests', () => {
     pairs.push(pair)
 
     const { GUIDE_TEXT } = await import('../src/prompts/guide.js')
+    const { GUIDE_TOOL_TEXT } = await import('../src/tools/guide.js')
     await pair.client.listTools() // caches output validators: structuredContent is checked
     const result = await pair.client.callTool({ name: 'eurlex_guide', arguments: {} })
 
     expect(result.isError).toBeFalsy()
-    expect(result.content).toEqual([{ type: 'text', text: GUIDE_TEXT }])
-    expect(result.structuredContent).toEqual({ guide: GUIDE_TEXT })
-    expect(GUIDE_TEXT).toContain('CDM cheat sheet')
+    expect(result.content).toEqual([{ type: 'text', text: GUIDE_TOOL_TEXT }])
+    expect(result.structuredContent).toEqual({ guide: GUIDE_TOOL_TEXT })
+
+    // The per-tool overview (repeats tools/list) is cut; what the tool is for stays.
+    expect(GUIDE_TOOL_TEXT).not.toContain('## Available tools')
+    expect(GUIDE_TOOL_TEXT.length).toBeLessThan(GUIDE_TEXT.length * 0.7)
+    for (const heading of ['## CELEX numbering scheme', '## CDM cheat sheet', '## Search strategy', '## Languages', '## Limitations']) {
+      expect(GUIDE_TOOL_TEXT).toContain(heading)
+    }
+    expect(GUIDE_TOOL_TEXT).toContain('cdm:resource_legal_id_celex')
   })
 
   // V22: eurlex_guide Prompt abrufbar → server has eurlex_guide prompt registered

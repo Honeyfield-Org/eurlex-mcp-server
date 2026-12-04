@@ -346,7 +346,7 @@ Expert escape hatch: run a raw, read-only SPARQL query directly against the Cell
 
 ### eurlex_guide
 
-Returns the EUR-Lex research guide as Markdown: what each tool is for, the search strategy, how CELEX numbers are built (legislation and case law), language codes, and the CDM ontology cheat sheet needed to write `eurlex_sparql` queries. It is the same text as the `eurlex_guide` prompt; the tool exists because MCP prompts are picked by the user, so a model cannot fetch a prompt by itself. No parameters, no network call. `structuredContent` is `{ guide }`.
+Returns the EUR-Lex research guide as Markdown: how CELEX numbers are built (legislation and case law), the CDM ontology cheat sheet needed to write `eurlex_sparql` queries, the search strategy, language codes, and limitations. It is the `eurlex_guide` prompt without its per-tool overview, which repeats the tool descriptions; the tool exists because MCP prompts are picked by the user, so a model cannot fetch a prompt by itself. No parameters, no network call. `structuredContent` is `{ guide }`.
 
 In addition, the server sends a short version (tool routing and CELEX numbering, under 2,048 characters) as MCP server `instructions` in its `initialize` response, which clients pass to the model automatically.
 
@@ -359,7 +359,7 @@ CELEX identifiers uniquely identify EU legal documents. The format is:
 ```
 
 - **Sector** (1 digit): `3` = legislation, `6` = case law, `7` = national transposition measures (the sectors these tools cover)
-- **Year** (4 digits): year of the document
+- **Year** (4 digits): year of the document (case law: year of the case number, e.g. Google Spain, decided 2014, is C-131/12 → `62012CJ0131`)
 - **Type** (1-2 letters): `R` = regulation, `L` = directive, `D` = decision; for case law a court + document code: `CJ` / `TJ` judgment, `CO` / `TO` order, `CC` Advocate General opinion (`C` = Court of Justice, `T` = General Court)
 - **Number**: sequential number (for case law: the case number, padded to 4 digits, e.g. C-131/12 → `62012CJ0131`, T-548/25 → `62025TO0548`)
 

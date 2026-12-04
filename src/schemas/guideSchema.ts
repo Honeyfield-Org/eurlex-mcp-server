@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
-/** Input of `eurlex_guide`: none. Declared explicitly so tools/list carries an object schema like every other tool. */
+/**
+ * Input of `eurlex_guide`: none. Declared explicitly so tools/list builds its input schema
+ * through the same Zod-to-JSON-Schema path as every other tool (schemaDialectShim and its
+ * tests rely on that). Like everywhere else, only `.shape` is registered, so the SDK does
+ * not enforce `.strict()`: unknown arguments are dropped, not rejected.
+ */
 export const guideSchema = z.object({}).strict();
 
 /**
@@ -12,6 +17,6 @@ export const guideOutputSchema = z.object({
   guide: z
     .string()
     .describe(
-      'The research guide as Markdown: tool overview, CELEX numbering, search strategy, languages, CDM cheat sheet',
+      'The research guide as Markdown: CELEX numbering, CDM cheat sheet, search strategy, languages, limitations',
     ),
 });

@@ -93,7 +93,7 @@ src/
 │   └── …
 └── prompts/
     └── guide.ts           # GUIDE_TEXT + `eurlex_guide` prompt: CDM cheat sheet + tool overview + search strategy
-                           # (src/tools/guide.ts serves the same text as the `eurlex_guide` tool)
+                           # (src/tools/guide.ts serves it, minus the tool overview, as the `eurlex_guide` tool)
 ```
 
 **The layering that matters:** `src/tools/*` are *thin* — they validate input,
@@ -270,11 +270,11 @@ a Cellar 3-letter code (default `ENG`, or `EURLEX_DEFAULT_LANGUAGE` if set — s
 | `eurlex_structure` | Document outline with plain-text offsets |
 | `eurlex_summary` | Plain-language LEGISSUM summary |
 | `eurlex_sparql` | Raw read-only `SELECT`/`ASK` escape hatch |
-| `eurlex_guide` | Returns the research guide (same text as the prompt), incl. the CDM cheat sheet |
+| `eurlex_guide` | Returns the research guide (the prompt minus its tool overview), incl. the CDM cheat sheet |
 
 Plus the **`eurlex_guide`** prompt — a CDM ontology cheat sheet and tool-routing
 guide (mainly for driving `eurlex_sparql`). Prompts are user-controlled in MCP, so
-the same text is also the `eurlex_guide` tool, and a short routing version goes out
+the same text (minus the per-tool overview) is also the `eurlex_guide` tool, and a short routing version goes out
 as server `instructions` on `initialize` (#88).
 
 ## Cellar Quirks Worth Knowing
