@@ -257,7 +257,7 @@ describe('HTTP transport', () => {
     const body = await parseJsonRpcResponse(res)
     const tools = (body.result as { tools: Array<Record<string, unknown>> }).tools
 
-    expect(tools).toHaveLength(11)
+    expect(tools).toHaveLength(12)
     for (const tool of tools) {
       const inputSchema = tool.inputSchema as Record<string, unknown> | undefined
       const outputSchema = tool.outputSchema as Record<string, unknown> | undefined
