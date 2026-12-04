@@ -126,6 +126,8 @@ export interface CaseLawQueryParams {
   ecli?: string;
   /** CELEX of a legal act; returns case law interpreting it. */
   related_celex?: string;
+  /** Provision of related_celex ("17(1)(b)", "A17P1LB", ...); see services/provision.ts. */
+  provision?: string;
   /** COURT_JUSTICE | GENERAL_COURT | any */
   court: string;
   /** JUDG | ORDER | OPIN_AG | any */
@@ -144,11 +146,24 @@ export interface CaseLawEntry {
   date: string;
   type: string;
   eurlex_url: string;
+  /** Present only when a provision filter was applied. */
+  provision_match?: ProvisionMatch;
+}
+
+export interface ProvisionMatch {
+  relevance: 'subject' | 'discussed' | 'mentioned';
+  relations: ('interprets' | 'cites')[];
+  provisions: string[];
+  citing_paragraphs: number[];
 }
 
 export interface CaseLawResult {
   results: CaseLawEntry[];
   total: number;
+  /** Provision filter only: rulings matched before `limit` was applied. */
+  total_matched?: number;
+  /** Provision filter only: a row cap was reached, so matches may be missing. */
+  truncated?: boolean;
 }
 
 export interface TranspositionQueryParams {

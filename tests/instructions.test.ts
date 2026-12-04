@@ -56,4 +56,9 @@ describe('server instructions (#88)', () => {
   it('IN5 – name the pagination input parameter, not only the response field', () => {
     expect(SERVER_INSTRUCTIONS).toContain('next_offset as offset')
   })
+
+  it('IN6 – point rulings on one article to the provision filter (#89)', () => {
+    expect(SERVER_INSTRUCTIONS).toMatch(/eurlex_case_law[^\n]*add provision/)
+    expect(SERVER_INSTRUCTIONS).toContain('provision "17(1)"')
+  })
 })
