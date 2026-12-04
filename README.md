@@ -27,7 +27,8 @@ Ask your AI assistant questions like:
 
 ## Features
 
-- **11 specialized tools** for searching, fetching, and analyzing EU legal documents (see [Tool Reference](#tool-reference))
+- **12 specialized tools** for searching, fetching, and analyzing EU legal documents (see [Tool Reference](#tool-reference))
+- **Built-in research guidance** -- the server sends short usage instructions (which tool for which question, how CELEX numbers are built) to the client on connect, and the `eurlex_guide` tool returns the full guide, including the CDM cheat sheet for `eurlex_sparql`
 - **EuroVoc thesaurus search** -- find documents by EU taxonomy concepts, with automatic label fallback across all 24 languages
 - **CJEU case law** -- find judgments, orders, and Advocate General opinions by ECLI, CELEX, party/title, or the act they interpret
 - **National transposition measures (NIM)** -- list how member states transposed a given directive into national law
@@ -174,7 +175,7 @@ deployment should set `MCP_ALLOWED_HOSTS` to its public hostname(s).
 
 ## Tool Reference
 
-The server exposes **11 read-only tools**. Every tool returns both a JSON text block and a machine-readable `structuredContent` payload validated against a published `outputSchema`, so MCP clients can consume either representation. Tools that return titles or document text accept a `language` parameter taking any of the 24 official EU languages as a Cellar 3-letter code (default `ENG`, or whatever `EURLEX_DEFAULT_LANGUAGE` is set to): `BUL`, `SPA`, `CES`, `DAN`, `DEU`, `EST`, `ELL`, `ENG`, `FRA`, `GLE`, `HRV`, `ITA`, `LAV`, `LIT`, `HUN`, `MLT`, `NLD`, `POL`, `POR`, `RON`, `SLK`, `SLV`, `FIN`, `SWE`.
+The server exposes **12 read-only tools**. Every tool returns a text block and a machine-readable `structuredContent` payload validated against a published `outputSchema`, so MCP clients can consume either representation. The text block is JSON, except for `eurlex_guide`, whose text block is the guide's Markdown. Tools that return titles or document text accept a `language` parameter taking any of the 24 official EU languages as a Cellar 3-letter code (default `ENG`, or whatever `EURLEX_DEFAULT_LANGUAGE` is set to): `BUL`, `SPA`, `CES`, `DAN`, `DEU`, `EST`, `ELL`, `ENG`, `FRA`, `GLE`, `HRV`, `ITA`, `LAV`, `LIT`, `HUN`, `MLT`, `NLD`, `POL`, `POR`, `RON`, `SLK`, `SLV`, `FIN`, `SWE`.
 
 | Tool | Purpose |
 |------|---------|
@@ -189,6 +190,7 @@ The server exposes **11 read-only tools**. Every tool returns both a JSON text b
 | `eurlex_structure` | Document outline with plain-text offsets |
 | `eurlex_summary` | Plain-language LEGISSUM summary |
 | `eurlex_sparql` | Raw read-only SPARQL escape hatch |
+| `eurlex_guide` | Research guide incl. the CDM cheat sheet for `eurlex_sparql` |
 
 ### eurlex_search
 
@@ -339,11 +341,17 @@ Return the EU's own plain-language "summary of legislation" (LEGISSUM) for an ac
 
 ### eurlex_sparql
 
-Expert escape hatch: run a raw, read-only SPARQL query directly against the Cellar endpoint for questions the other tools cannot express. Requires knowledge of the CDM ontology -- see the `eurlex_guide` prompt for a property cheat sheet. **Read-only:** only `SELECT` and `ASK` are accepted; SPARQL Update and federated `SERVICE` clauses are rejected. A `SELECT` with no top-level `LIMIT` gets `LIMIT 50` appended; a top-level `LIMIT` above 100 is rejected. The response carries `vars`/`bindings` (SELECT) or `boolean` (ASK) plus `row_count`, `returned_rows`, and a `truncated` flag (bindings are dropped whole to stay within a ~40,000-char budget).
+Expert escape hatch: run a raw, read-only SPARQL query directly against the Cellar endpoint for questions the other tools cannot express. Requires knowledge of the CDM ontology -- call the `eurlex_guide` tool (or use the `eurlex_guide` prompt) for a property cheat sheet. **Read-only:** only `SELECT` and `ASK` are accepted; SPARQL Update and federated `SERVICE` clauses are rejected. A `SELECT` with no top-level `LIMIT` gets `LIMIT 50` appended; a top-level `LIMIT` above 100 is rejected. The response carries `vars`/`bindings` (SELECT) or `boolean` (ASK) plus `row_count`, `returned_rows`, and a `truncated` flag (bindings are dropped whole to stay within a ~40,000-char budget).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `query` | string | yes | -- | A raw SPARQL 1.1 `SELECT`/`ASK` query (10-5000 chars) against the Cellar endpoint |
+
+### eurlex_guide
+
+Returns the EUR-Lex research guide as Markdown: how CELEX numbers are built (legislation and case law), the CDM ontology cheat sheet needed to write `eurlex_sparql` queries, the search strategy, language codes, and limitations. It is the `eurlex_guide` prompt without its per-tool overview, which repeats the tool descriptions; the tool exists because MCP prompts are picked by the user, so a model cannot fetch a prompt by itself. No parameters, no network call. `structuredContent` is `{ guide }`.
+
+In addition, the server sends a short version (tool routing and CELEX numbering, under 2,048 characters) as MCP server `instructions` in its `initialize` response, which clients pass to the model automatically.
 
 ## CELEX Number Schema
 
@@ -354,9 +362,9 @@ CELEX identifiers uniquely identify EU legal documents. The format is:
 ```
 
 - **Sector** (1 digit): `3` = legislation, `6` = case law, `7` = national transposition measures (the sectors these tools cover)
-- **Year** (4 digits): year of the document
-- **Type** (1-2 letters): `R` = regulation, `L` = directive, `D` = decision, `J` = judgment, etc.
-- **Number**: sequential number
+- **Year** (4 digits): year of the document (case law: year of the case number, e.g. Google Spain, decided 2014, is C-131/12 → `62012CJ0131`)
+- **Type** (1-2 letters): `R` = regulation, `L` = directive, `D` = decision; for case law a court + document code: `CJ` / `TJ` judgment, `CO` / `TO` order, `CC` Advocate General opinion (`C` = Court of Justice, `T` = General Court)
+- **Number**: sequential number (for case law: the case number, padded to 4 digits, e.g. C-131/12 → `62012CJ0131`, T-548/25 → `62025TO0548`)
 
 Examples:
 

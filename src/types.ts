@@ -350,3 +350,8 @@ export interface ConsolidatedResult {
    */
   upcoming_consolidation_date: string | null;
 }
+
+/** Output of `eurlex_guide`: the research guide as Markdown. */
+export interface GuideResult {
+  guide: string;
+}
