@@ -6,6 +6,7 @@ import {
   caseLawOutputSchema,
 } from '../schemas/caseLawSchema.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
+import { parseProvision, provisionLabel } from '../services/provision.js';
 import type { CaseLawResult, ToolResult } from '../types.js';
 import { toCallToolResult, toolError } from '../utils.js';
 
@@ -44,8 +45,13 @@ export async function handleEurlexCaseLaw(input: {
 
     if (result.results.length === 0) {
       // `result` is a well-formed CaseLawResult with an empty list — emit it structured.
+      // With a provision, say which one was searched and that the tags are incomplete.
+      const provision = parsed.provision ? parseProvision(parsed.provision) : null;
+      const text = provision
+        ? `No case law tagged with ${provisionLabel(provision)} of ${parsed.related_celex} found for the given criteria. Cellar's provision tags are incomplete (recent rulings carry none); try again without provision.`
+        : 'No case law found for the given criteria.';
       return {
-        content: [{ type: 'text' as const, text: 'No case law found for the given criteria.' }],
+        content: [{ type: 'text' as const, text }],
         structuredContent: result,
       };
     }
@@ -64,7 +70,7 @@ export function registerCaseLawTool(server: McpServer): void {
     'eurlex_case_law',
     {
       description:
-        'Finds Court of Justice of the EU (CJEU) case law — judgments (JUDG), orders (ORDER), and Advocate General opinions (OPIN_AG) of the Court of Justice and the General Court. Look up rulings four ways (at least one required, combinable): query=title/party substring (e.g. "Schrems"), celex_id=a sector-6 CELEX (e.g. "62012CJ0131"), ecli=a European Case Law Identifier (e.g. "ECLI:EU:C:2014:317"), or related_celex=a legal act\'s CELEX (e.g. "32016R0679") to get the case law interpreting that act. With related_celex, provision narrows to one article, paragraph, point or recital (e.g. "17", "17(1)(b)", "recital 39"); this also returns rulings that only cite it, ranked by provision_match.relevance (subject > discussed > mentioned) with the citing paragraphs — Cellar\'s provision tags are incomplete and missing for rulings of about the last six months. Narrow with court (COURT_JUSTICE/GENERAL_COURT), type, language, and date_from/date_to. Unlike eurlex_search (which searches legislation by title), this tool is scoped to case law and understands ECLIs and act-to-case-law relations. Each hit returns celex, ecli, title, date, type, and eurlex_url (plus provision_match when provision is set).',
+        'Finds Court of Justice of the EU (CJEU) case law — judgments (JUDG), orders (ORDER), and Advocate General opinions (OPIN_AG) of the Court of Justice and the General Court. Look up rulings four ways (at least one required, combinable): query=title/party substring (e.g. "Schrems"), celex_id=a sector-6 CELEX (e.g. "62012CJ0131"), ecli=a European Case Law Identifier (e.g. "ECLI:EU:C:2014:317"), or related_celex=a legal act\'s CELEX (e.g. "32016R0679") to get the case law interpreting that act. With related_celex, provision narrows to one article, paragraph, point or recital (e.g. "17", "17(1)(b)", "recital 39"); this also returns rulings that only cite it, ranked by provision_match.relevance (subject > discussed > mentioned) with the citing paragraphs — Cellar\'s provision tags are incomplete and missing for rulings of about the last six months. Narrow with court (COURT_JUSTICE/GENERAL_COURT), type, language, and date_from/date_to. For case law prefer this tool over eurlex_search: it is scoped to case law and understands ECLIs and act-to-case-law relations. Each hit returns celex, ecli, title, date, type, and eurlex_url (plus provision_match when provision is set; the result then also has total_matched and truncated).',
       inputSchema: caseLawSchema.shape,
       outputSchema: caseLawOutputSchema.shape,
       annotations: {

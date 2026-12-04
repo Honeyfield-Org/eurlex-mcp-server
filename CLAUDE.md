@@ -315,6 +315,9 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   `services/provision.ts`). The act-anchored part must be a subquery **with its
   own LIMIT**: inline, or as a subquery without LIMIT, a constant resource-type
   (`type=JUDG`) became Virtuoso's driving pattern and timed out (2026-12-04).
+  It groups per ruling (`GROUP_CONCAT` of `how|code|paragraphs`) and keeps only
+  sector 6, so the cap counts rulings: EU trade mark regulation Art. 8 has 2192
+  citing works from 3919 annotation rows, which a row cap silently truncated.
   Tags lag about six months and Treaty/Charter articles carry none.
 - **NIM titles are member-state-language only** — stored on `cdm:work_title`
   (no per-language expression title) and returned **untranslated**; the

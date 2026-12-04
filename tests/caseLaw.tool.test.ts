@@ -143,4 +143,18 @@ describe('handleEurlexCaseLaw()', () => {
     expect(result.content[0].text).toContain('provision requires related_celex')
     expect(mockCaseLawQuery).not.toHaveBeenCalled()
   })
+
+  it('CLT-P3 – no provision matches: the text names the provision and suggests dropping it', async () => {
+    mockCaseLawQuery.mockResolvedValueOnce({ results: [], total: 0, total_matched: 0, truncated: false })
+
+    const result = await handleEurlexCaseLaw({
+      ...baseInput,
+      related_celex: '32016R0679',
+      provision: '17(1)(b)',
+    })
+
+    expect(result.isError).toBeFalsy()
+    expect(result.content[0].text).toContain('Article 17(1)(b) of 32016R0679')
+    expect(result.content[0].text).toContain('without provision')
+  })
 })

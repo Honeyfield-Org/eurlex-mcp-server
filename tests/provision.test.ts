@@ -58,6 +58,38 @@ describe('parseProvision()', () => {
   })
 })
 
+describe('parseProvision() – review fixes', () => {
+  it('PV6 – dotted numbering is rejected instead of being read as one number', () => {
+    for (const bad of ['17.1', '17.1.b', '92.1', 'Art. 17.1']) {
+      expect(parseProvision(bad)).toBeNull()
+    }
+    expect(parseProvision('Art. 17')).toEqual({ kind: 'article', article: 17 })
+    expect(parseProvision('Art.17(1)')).toEqual({ kind: 'article', article: 17, paragraph: 1 })
+  })
+
+  it('PV7 – every code the tool returns round-trips as input', () => {
+    // Live GDPR codes (2026-12-04) that the structured form cannot express.
+    for (const code of ['A45P1SNT2', 'C14SNT2', 'A06P1PTFL2', 'A12P5L1SNT2', 'A17L1']) {
+      expect(parseProvision(code)).toEqual({ kind: 'code', code })
+      expect(matches(code, code)).toBe(true)
+    }
+  })
+
+  it('PV8 – an exact code matches itself and below, not siblings', () => {
+    expect(matches('A45P1SNT2', 'A45P1SNT2')).toBe(true)
+    expect(matches('A45P1SNT2', 'A45P1SNT20')).toBe(false)
+    expect(matches('A17L1', 'A17L1LB')).toBe(true)
+    expect(matches('A17L1', 'A17L10')).toBe(false)
+    expect(matches('A17L1', 'A17')).toBe(false)
+    expect(matches('A06P1PTFL2', 'A06P1PTFL2')).toBe(true)
+  })
+
+  it('PV9 – a trailing subparagraph code no longer widens to the whole article', () => {
+    expect(parseProvision('A06P1L2')).toEqual({ kind: 'code', code: 'A06P1L2' })
+    expect(matches('A06P1L2', 'A06P1L1LF')).toBe(false)
+  })
+})
+
 describe('provisionRegex()', () => {
   it('PR1 – an article matches itself and its subdivisions, zero-padded or not', () => {
     expect(matches('17', 'A17')).toBe(true)
@@ -90,6 +122,7 @@ describe('provisionRegex()', () => {
     expect(matches('17(1)(d)', 'A17P1PTD')).toBe(true)
     expect(matches('6(1)(f)', 'A06P1L1LF')).toBe(true)
     expect(matches('6(1)(f)', 'A06P1PTFL2')).toBe(true)
+    expect(matches('6(3)(b)', 'A06P3SNT1LB')).toBe(true)
     expect(matches('17(1)(d)', 'A17P1LE')).toBe(false)
     expect(matches('17(1)(d)', 'A17P1')).toBe(false)
   })
@@ -123,6 +156,7 @@ describe('provisionLabel()', () => {
     expect(provisionLabel(parseProvision('A17P1LB')!)).toBe('Article 17(1)(b)')
     expect(provisionLabel(parseProvision('3a')!)).toBe('Article 3a')
     expect(provisionLabel(parseProvision('C39')!)).toBe('Recital 39')
+    expect(provisionLabel(parseProvision('A45P1SNT2')!)).toBe('provision A45P1SNT2')
   })
 })
 

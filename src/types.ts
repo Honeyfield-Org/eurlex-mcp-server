@@ -160,6 +160,10 @@ export interface ProvisionMatch {
 export interface CaseLawResult {
   results: CaseLawEntry[];
   total: number;
+  /** Provision filter only: rulings matched before `limit` was applied. */
+  total_matched?: number;
+  /** Provision filter only: a row cap was reached, so matches may be missing. */
+  truncated?: boolean;
 }
 
 export interface TranspositionQueryParams {

@@ -61,7 +61,7 @@ export const caseLawSchema = z
       .max(40)
       .optional()
       .describe(
-        'Only with related_celex: restrict to rulings tied to one provision of that act, e.g. "17", "17(1)", "17(1)(b)", "7(f)", "3a", "recital 39", or a Cellar code such as "A17P1LB". Matches the provision and everything below it (Article 17 includes 17(1)(b), but not Article 170 or 17a). Uses Cellar\'s provision tags on both links, so rulings that only cite the provision are included and ranked by relevance (see provision_match). The tags are incomplete: rulings from about the last six months are untagged, some are tagged at article level only, and Treaty/Charter articles carry none — for completeness, also query without provision.',
+        'Only with related_celex: restrict to rulings tied to one provision of that act, e.g. "17", "17(1)", "17(1)(b)", "7(f)", "3a", "recital 39", or a Cellar code such as "A17P1LB" (any code from provision_match.provisions works). Matches the provision and everything below it (Article 17 includes 17(1)(b), but not Article 170 or 17a). Dotted numbering such as "17.1" is rejected. Uses Cellar\'s provision tags on both links, so rulings that only cite the provision are included and ranked by relevance (see provision_match). The tags are incomplete: rulings from about the last six months are untagged, some are tagged at article level only or malformed, and Treaty/Charter articles carry none — for completeness, also query without provision.',
       ),
     court: z
       .enum(COURTS)
@@ -172,4 +172,13 @@ const caseLawEntrySchema = z.object({
 export const caseLawOutputSchema = z.object({
   results: z.array(caseLawEntrySchema),
   total: z.number().int().describe('Number of entries in `results`'),
+  total_matched: z
+    .number()
+    .int()
+    .optional()
+    .describe('Only with provision: number of rulings that matched before limit was applied'),
+  truncated: z
+    .boolean()
+    .optional()
+    .describe('Only with provision: true if a row cap was reached and matches may be missing'),
 });

@@ -61,10 +61,15 @@ export const CONSOLIDATED_VERSIONS_LIMIT = 100;
 // "today" is taken in Brussels time when deciding which version applies.
 export const CONSOLIDATION_TIME_ZONE = 'Europe/Brussels';
 
-// Row cap for eurlex_case_law with a provision filter (#89). Rows are one per
-// ruling x provision code x link (and x resource type), ranked client-side, so
-// the query fetches all of them rather than an oversampled top-N.
-export const CASE_LAW_PROVISION_ROW_LIMIT = 2000;
+// Caps for eurlex_case_law with a provision filter (#89). The act-anchored
+// subquery returns one row per ruling (GROUP BY ?work), ranked client-side, so
+// it fetches all matches rather than an oversampled top-N. The largest set
+// measured live (2026-12-04): EU trade mark regulation 32009R0207 Art. 8 —
+// 2192 citing works from 3919 annotation rows. The outer query repeats a
+// ruling per resource type and title, hence the higher row cap. Hitting either
+// cap sets `truncated` on the result.
+export const CASE_LAW_PROVISION_WORK_LIMIT = 5000;
+export const CASE_LAW_PROVISION_ROW_LIMIT = 10000;
 export const METADATA_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 export const METADATA_CACHE_MAX_ENTRIES = 200;
 

@@ -47,24 +47,32 @@ export type ParsedProvision =
       /** Point letter, uppercase ("B" for point (b)); directly under the article when no paragraph. */
       point?: string;
     }
-  | { kind: 'recital'; recital: number };
+  | { kind: 'recital'; recital: number }
+  /** Any other Cellar code ("A45P1SNT2", "C14SNT2"), matched as an exact prefix. */
+  | { kind: 'code'; code: string };
 
+// A subparagraph code (L1) is only taken as part of a point (A06P1L1LF); a code
+// that ends in one (A17L1) falls through to the exact-code form below.
 const RAW_ARTICLE_RE = new RegExp(
-  `^A0*(\\d{1,3})(${LATIN_SUFFIXES.join('|')})?(?:(?:PT|P)0*(\\d{1,3}))?(?:L\\d{1,2})?(?:(?:PT|L)([A-Z]))?$`,
+  `^A0*(\\d{1,3})(${LATIN_SUFFIXES.join('|')})?(?:(?:PT|P)0*(\\d{1,3}))?(?:(?:L\\d{1,2})?(?:PT|L)([A-Z]))?$`,
 );
 const RAW_RECITAL_RE = /^C0*(\d{1,3})$/;
+// Codes the tool itself returns in provision_match.provisions, e.g. A45P1SNT2.
+const RAW_CODE_RE = /^[AC]\d[A-Z0-9]{0,30}$/;
 const HUMAN_ARTICLE_RE = /^(\d{1,3})([A-I])?(?:\((\d{1,3})\))?(?:\(([A-Z])\))?$/;
-const HUMAN_RECITAL_RE = /^(?:RECITAL|REC|ERWÄGUNGSGRUND|EWG)(\d{1,3})$/;
-const ARTICLE_PREFIX_RE = /^(?:ARTICLE|ARTIKEL|ART)/;
+const HUMAN_RECITAL_RE = /^(?:RECITAL|REC|ERWÄGUNGSGRUND|EWG)\.?(\d{1,3})$/;
+// Only the prefix may carry a dot ("Art."): "17.1" must not become Article 171.
+const ARTICLE_PREFIX_RE = /^(?:ARTICLE|ARTIKEL|ART)\.?/;
 
 /**
  * Parses a provision reference. Accepts "17", "17(1)", "17(1)(b)", "7(f)", "3a", an
  * optional "Art."/"Article"/"Artikel" prefix, "recital 39", and Cellar's own
- * codes ("A17P1LB", "A03BIS", "C39"). Case and whitespace are ignored.
- * Returns null for anything else (deeper levels such as "(1)(b)(ii)" included).
+ * codes ("A17P1LB", "A03BIS", "C39", "A45P1SNT2"). Case and whitespace are
+ * ignored. Returns null for anything else, including deeper levels such as
+ * "(1)(b)(ii)" and dotted numbering such as "17.1".
  */
 export function parseProvision(input: string): ParsedProvision | null {
-  const s = input.toUpperCase().replace(/[\s.]/g, '');
+  const s = input.toUpperCase().replace(/\s/g, '');
   if (s === '' || s.length > 40) return null;
 
   const rawRecital = RAW_RECITAL_RE.exec(s);
@@ -80,6 +88,8 @@ export function parseProvision(input: string): ParsedProvision | null {
       point: rawArticle[4],
     };
   }
+
+  if (RAW_CODE_RE.test(s)) return { kind: 'code', code: s };
 
   const humanRecital = HUMAN_RECITAL_RE.exec(s);
   if (humanRecital) return { kind: 'recital', recital: Number(humanRecital[1]) };
@@ -104,11 +114,16 @@ export function parseProvision(input: string): ParsedProvision | null {
  */
 export function provisionRegex(p: ParsedProvision): string {
   if (p.kind === 'recital') return `^C0*${p.recital}([^0-9]|$)`;
+  if (p.kind === 'code') {
+    return /\d$/.test(p.code) ? `^${p.code}([^0-9]|$)` : `^${p.code}([^A-Z]|L[0-9]|PT|SNT|$)`;
+  }
 
   const article = `^A0*${p.article}${p.suffix ?? ''}`;
   if (p.paragraph === undefined && p.point === undefined) return `${article}(P|L|SNT|$)`;
 
-  const point = `(L[0-9]+)?(PT|L)${p.point}([^A-Z]|L[0-9]|PT|SNT|$)`;
+  // A subparagraph (L1) or sentence (SNT1) code may sit before the point:
+  // A06P1L1LF, A06P3SNT1LB.
+  const point = `((SNT|L)[0-9]+)*(PT|L)${p.point}([^A-Z]|L[0-9]|PT|SNT|$)`;
   if (p.paragraph === undefined) return `${article}${point}`;
 
   const paragraph = `${article}(PT|P)0*${p.paragraph}`;
@@ -119,6 +134,7 @@ export function provisionRegex(p: ParsedProvision): string {
 /** Human-readable label of a parsed provision, e.g. "Article 17(1)(b)". */
 export function provisionLabel(p: ParsedProvision): string {
   if (p.kind === 'recital') return `Recital ${p.recital}`;
+  if (p.kind === 'code') return `provision ${p.code}`;
   const suffix = p.suffix
     ? String.fromCharCode(97 + LATIN_SUFFIXES.indexOf(p.suffix as (typeof LATIN_SUFFIXES)[number]))
     : '';
