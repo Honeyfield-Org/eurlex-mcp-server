@@ -3,6 +3,12 @@ import { z } from 'zod';
 import { CELEX_REGEX, MAX_CHARS_DEFAULT, MAX_CHARS_LIMIT, MAX_CHARS_MIN } from '../constants.js';
 import { DEFAULT_LANGUAGE, LANGUAGE_ENUM } from '../languages.js';
 
+/** True when a "YYYY-MM-DD" string names a real calendar day (rejects 2023-02-29, 2018-04-31). */
+function isCalendarDate(value: string): boolean {
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 export const consolidatedSchema = z
   .object({
     celex_id: z
@@ -34,6 +40,14 @@ export const consolidatedSchema = z
       .optional()
       .describe(
         'Document number, e.g. 1689. Required together with doc_type and year when celex_id is not used.',
+      ),
+    date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD')
+      .refine(isCalendarDate, 'date is not a valid calendar date')
+      .optional()
+      .describe(
+        'As-of date (YYYY-MM-DD), e.g. the date of a judgment: returns the consolidated version that applied on that day, i.e. the newest consolidation dated on or before it. Omit for the version that applies today. Future dates are allowed (EUR-Lex publishes some consolidations before they apply).',
       ),
     language: LANGUAGE_ENUM.default(DEFAULT_LANGUAGE).describe(
       'Language of the returned text, as a Cellar 3-letter code (any of the 24 official EU languages, e.g. DEU, ENG, FRA, POL, SPA)',
@@ -123,11 +137,18 @@ export const consolidatedOutputSchema = z.object({
   consolidation_date: z
     .string()
     .nullable()
-    .describe('ISO date from the CELEX "-YYYYMMDD" suffix, or null when absent'),
+    .describe(
+      'ISO date from the CELEX "-YYYYMMDD" suffix: the date from which the latest amendment included in this version applies. null when absent',
+    ),
+  as_of_date: z
+    .string()
+    .describe(
+      'The date the version was chosen for: the date input, or today (Brussels) without it',
+    ),
   upcoming_consolidation_date: z
     .string()
     .nullable()
     .describe(
-      'ISO date of the next consolidation, already published but dated after today (amendments that do not apply yet), or null when there is none. Its text is NOT returned.',
+      'ISO date of the next consolidation dated after as_of_date, or null when there is none. Without a date input this is a version already published but not applicable yet. Its text is NOT returned.',
     ),
 });

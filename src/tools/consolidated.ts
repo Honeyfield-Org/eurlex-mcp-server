@@ -51,6 +51,7 @@ export async function handleEurlexConsolidated(input: {
   doc_type?: string;
   year?: number;
   number?: number;
+  date?: string;
   language: string;
   format: 'plain' | 'xhtml';
   max_chars: number;
@@ -83,7 +84,14 @@ export async function handleEurlexConsolidated(input: {
       eliUrl,
       consolidatedCelex,
       upcomingConsolidatedCelex,
-    } = await sharedCellarClient.fetchConsolidated(docType, year, number, parsed.language);
+      asOf,
+    } = await sharedCellarClient.fetchConsolidated(
+      docType,
+      year,
+      number,
+      parsed.language,
+      parsed.date,
+    );
 
     const { content, truncated, returned_chars, total_chars, offset, next_offset } = processContent(
       rawContent,
@@ -106,6 +114,7 @@ export async function handleEurlexConsolidated(input: {
       eli_url: eliUrl,
       consolidated_celex: consolidatedCelex,
       consolidation_date: parseConsolidationDate(consolidatedCelex),
+      as_of_date: asOf,
       upcoming_consolidation_date: upcomingConsolidatedCelex
         ? parseConsolidationDate(upcomingConsolidatedCelex)
         : null,
@@ -125,7 +134,7 @@ export function registerConsolidatedTool(server: McpServer): void {
     'eurlex_consolidated',
     {
       description:
-        'Fetches the consolidated version of an EU legal act that applies today, with all amendments merged in: the newest consolidation dated today or earlier. EUR-Lex also publishes consolidations dated in the future (amendments that do not apply yet); those are never returned as the current text, and the date of the next one is reported in upcoming_consolidation_date. Identify the act with celex_id (e.g. "32016R0679") OR with doc_type + year + number — provide exactly one of the two. celex_id must be a sector-3 secondary-law CELEX (3YYYY[R|L|D]NNNN).',
+        'Fetches the consolidated version of an EU legal act, with all amendments merged in: by default the version that applies today, or with date (YYYY-MM-DD) the version that applied on that day, e.g. when a judgment was given. A consolidation is dated from the day the latest amendment it includes applies, so the tool returns the newest consolidation dated on or before the as-of date; the date of the next one is reported in upcoming_consolidation_date. EUR-Lex also publishes consolidations dated in the future: they are never returned as today\'s text, but a future date can select them. The consolidation date says nothing about whether the act itself already applied on that day (e.g. the consolidated GDPR is dated 2016-05-04, the GDPR applies from 2018-05-25): check eurlex_metadata for that. Consolidated texts are documentation only and have no legal effect. To outline this text or jump to an article, pass the returned consolidated_celex to eurlex_structure and eurlex_fetch. Identify the act with celex_id (e.g. "32016R0679") OR with doc_type + year + number — provide exactly one of the two. celex_id must be a sector-3 secondary-law CELEX (3YYYY[R|L|D]NNNN).',
       inputSchema: consolidatedSchema.shape,
       outputSchema: consolidatedOutputSchema.shape,
       annotations: {

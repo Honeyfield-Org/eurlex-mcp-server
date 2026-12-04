@@ -179,3 +179,30 @@ describe('handleEurlexStructure()', () => {
     expect(out.note).toContain('numbered paragraph')
   })
 })
+
+describe('handleEurlexStructure() – consolidated CELEX (issue #86)', () => {
+  // Shape of a consolidated text: amendment markers (▼B, ▼M1) on their own lines,
+  // an inserted article ("Article 5a"), no recitals.
+  const CONSOLIDATED_XHTML =
+    '<html><body>\n' +
+    '<p class="title-doc-first">02015L2366 — EN — 17.01.2025 — 002.001</p>\n' +
+    '<p class="modref">▼B</p>\n' +
+    '<p class="title-division-1">TITLE I</p>\n<p class="title-division-2">SUBJECT MATTER</p>\n' +
+    '<p class="title-article-norm">Article 1</p>\n<p class="stitle-article-norm">Subject matter</p>\n' +
+    '<p class="modref">▼M1</p>\n' +
+    '<p class="title-article-norm">Article 5a</p>\n<p class="stitle-article-norm">Inserted</p>\n' +
+    '</body></html>'
+
+  it('ST-CX1 – outlines a consolidated CELEX and echoes it for the follow-up fetch', async () => {
+    mockFetchDocument.mockResolvedValueOnce(CONSOLIDATED_XHTML)
+
+    const result = await handleEurlexStructure({ celex_id: '02015L2366-20250117', language: 'ENG' })
+    const out = result.structuredContent as StructureResult
+
+    expect(mockFetchDocument).toHaveBeenCalledWith('02015L2366-20250117', 'ENG')
+    expect(out.celex_id).toBe('02015L2366-20250117')
+    expect(out.source_url).toContain('/celex/02015L2366-20250117')
+    expect(out.outline.map((e) => e.label)).toEqual(['TITLE I', 'Article 1', 'Article 5a'])
+    expect(out.outline.find((e) => e.label === 'Article 5a')?.title).toBe('Inserted')
+  })
+})

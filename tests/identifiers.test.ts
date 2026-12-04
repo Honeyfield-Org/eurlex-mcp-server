@@ -49,6 +49,15 @@ describe('normalizeEliToCanonicalUri()', () => {
     )
   })
 
+  it('ID-E8 – a dated ELI (consolidated version) keeps its date and gets no /oj suffix (issue #86)', () => {
+    expect(normalizeEliToCanonicalUri('http://data.europa.eu/eli/dir/2015/2366/2025-01-17')).toBe(
+      'http://data.europa.eu/eli/dir/2015/2366/2025-01-17'
+    )
+    expect(normalizeEliToCanonicalUri('reg/2016/679/2016-05-04')).toBe(
+      'http://data.europa.eu/eli/reg/2016/679/2016-05-04'
+    )
+  })
+
   it('ID-E7 – rejects garbage with an example-bearing message', () => {
     expect(() => normalizeEliToCanonicalUri('not-an-eli')).toThrow(/Invalid ELI/)
     expect(() => normalizeEliToCanonicalUri('reg/2016')).toThrow(/reg\/2016\/679/)

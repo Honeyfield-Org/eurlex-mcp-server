@@ -63,6 +63,31 @@ describe('resolveEliToCelex()', () => {
     )
   })
 
+  it('R-ELI5 – a dated ELI resolves to the consolidated CELEX (issue #86)', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse([{ celex: '02015L2366-20250117' }]))
+    const client = new CellarClient()
+
+    const celex = await client.resolveEliToCelex('http://data.europa.eu/eli/dir/2015/2366/2025-01-17')
+
+    expect(celex).toBe('02015L2366-20250117')
+    expect(sparqlBody()).toContain(
+      'FILTER(STR(?eli) = "http://data.europa.eu/eli/dir/2015/2366/2025-01-17")'
+    )
+  })
+
+  it('R-ELI6 – an unresolved dated ELI points to eurlex_consolidated with date', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse([]))
+    const client = new CellarClient()
+
+    const error = await client
+      .resolveEliToCelex('dir/2015/2366/2025-06-01')
+      .catch((e: Error) => e)
+
+    expect((error as Error).message).toContain('2025-06-01')
+    expect((error as Error).message).toContain('eurlex_consolidated')
+    expect((error as Error).message).toMatch(/\bdate\b/)
+  })
+
   it('R-ELI4 – malformed ELI is rejected before any network call', async () => {
     const client = new CellarClient()
 

@@ -298,7 +298,7 @@ describe('findConsolidatedVersions() – issue #85', () => {
     const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
     const versions = await client.findConsolidatedVersions('dir', 2013, 34)
 
-    expect(versions).toEqual({
+    expect(versions).toMatchObject({
       current: '02013L0034-20260318',
       upcoming: '02013L0034-20270130',
     })
@@ -326,7 +326,7 @@ describe('findConsolidatedVersions() – issue #85', () => {
     const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
     const versions = await client.findConsolidatedVersions('dir', 2009, 138)
 
-    expect(versions).toEqual({
+    expect(versions).toMatchObject({
       current: '02009L0138-20250113',
       upcoming: '02009L0138-20270130',
     })
@@ -339,7 +339,7 @@ describe('findConsolidatedVersions() – issue #85', () => {
     const client = new CellarClient({ now: at('2027-01-29T23:30:00Z') })
     const versions = await client.findConsolidatedVersions('dir', 2013, 34)
 
-    expect(versions).toEqual({ current: '02013L0034-20270130', upcoming: null })
+    expect(versions).toMatchObject({ current: '02013L0034-20270130', upcoming: null })
   })
 
   it('CO-F5 – the cached list is re-filtered on every call, so a date change is picked up without a new query', async () => {
@@ -360,7 +360,7 @@ describe('findConsolidatedVersions() – issue #85', () => {
     const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
     const versions = await client.findConsolidatedVersions('dir', 2013, 34)
 
-    expect(versions).toEqual({ current: '02013L0034', upcoming: null })
+    expect(versions).toMatchObject({ current: '02013L0034', upcoming: null })
   })
 
   it('CO-F6b – duplicate CELEX bindings are collapsed client-side', async () => {
@@ -385,7 +385,7 @@ describe('findConsolidatedVersions() – issue #85', () => {
     const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
     const versions = await client.findConsolidatedVersions('reg', 2026, 9999)
 
-    expect(versions).toEqual({ current: null, upcoming: '02026R9999-20270601' })
+    expect(versions).toMatchObject({ current: null, upcoming: '02026R9999-20270601' })
     expect(await client.findConsolidatedCelex('reg', 2026, 9999)).toBeNull()
   })
 })
@@ -429,5 +429,116 @@ describe('fetchConsolidated() – issue #85', () => {
     const body = (mockFetch.mock.calls[0] as [string, RequestInit])[1].body as string
     expect(body).toContain('ORDER BY DESC(?celex)')
     expect(body).not.toMatch(/LIMIT 1$/m)
+  })
+})
+
+// Live Cellar state for PSD2 (Directive 2015/2366) on 2026-12-04 (issue #86).
+const PSD2 = ['02015L2366-20250117', '02015L2366-20240408', '02015L2366-20151223']
+
+describe('findConsolidatedVersions() with an as-of date – issue #86', () => {
+  it('CO-D1 – picks the newest consolidation dated on or before the as-of date', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(PSD2))
+
+    const client = new CellarClient({ now: at('2026-12-04T10:00:00Z') })
+    const versions = await client.findConsolidatedVersions('dir', 2015, 2366, '2024-06-30')
+
+    expect(versions).toEqual({
+      current: '02015L2366-20240408',
+      upcoming: '02015L2366-20250117',
+      asOf: '2024-06-30',
+    })
+  })
+
+  it('CO-D2 – a consolidation dated exactly on the as-of date is the one that applies', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(PSD2))
+
+    const client = new CellarClient({ now: at('2026-12-04T10:00:00Z') })
+    const versions = await client.findConsolidatedVersions('dir', 2015, 2366, '2024-04-08')
+
+    expect(versions.current).toBe('02015L2366-20240408')
+  })
+
+  it('CO-D3 – a future as-of date may select a consolidation dated after today', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(ACCOUNTING_DIRECTIVE))
+
+    const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
+    const versions = await client.findConsolidatedVersions('dir', 2013, 34, '2027-06-01')
+
+    expect(versions).toEqual({ current: '02013L0034-20270130', upcoming: null, asOf: '2027-06-01' })
+  })
+
+  it('CO-D4 – an as-of date before the earliest consolidation yields no current version', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(PSD2))
+
+    const client = new CellarClient({ now: at('2026-12-04T10:00:00Z') })
+    const versions = await client.findConsolidatedVersions('dir', 2015, 2366, '2015-01-01')
+
+    expect(versions).toEqual({ current: null, upcoming: '02015L2366-20151223', asOf: '2015-01-01' })
+  })
+
+  it('CO-D5 – with an as-of date an undated (bare) CELEX is never picked: its date is unknown', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(ACCOUNTING_DIRECTIVE))
+
+    const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
+    const versions = await client.findConsolidatedVersions('dir', 2013, 34, '2020-01-01')
+
+    expect(versions.current).toBeNull()
+    expect(versions.upcoming).toBe('02013L0034-20250101')
+  })
+
+  it('CO-D6 – without an as-of date, asOf reports today in Brussels', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(PSD2))
+
+    // 23:30 UTC on 3 Dec is already 4 Dec in Brussels.
+    const client = new CellarClient({ now: at('2026-12-03T23:30:00Z') })
+    const versions = await client.findConsolidatedVersions('dir', 2015, 2366)
+
+    expect(versions.asOf).toBe('2026-12-04')
+    expect(versions.current).toBe('02015L2366-20250117')
+  })
+
+  it('CO-D7 – the cached version list serves every as-of date: one SPARQL query in total', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(PSD2))
+
+    const client = new CellarClient({ now: at('2026-12-04T10:00:00Z') })
+    await client.findConsolidatedVersions('dir', 2015, 2366, '2016-01-01')
+    await client.findConsolidatedVersions('dir', 2015, 2366, '2024-12-31')
+    await client.findConsolidatedVersions('dir', 2015, 2366)
+
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('fetchConsolidated() with an as-of date – issue #86', () => {
+  it('CO-D8 – fetches the version that applied on the as-of date and returns asOf', async () => {
+    mockFetch
+      .mockResolvedValueOnce(mockSparqlCelexListResponse(PSD2))
+      .mockResolvedValueOnce(mockDocumentResponse('<html><body>PSD2 as of 2020</body></html>'))
+
+    const client = new CellarClient({ now: at('2026-12-04T10:00:00Z') })
+    const result = await client.fetchConsolidated('dir', 2015, 2366, 'ENG', '2020-03-01')
+
+    expect(result.consolidatedCelex).toBe('02015L2366-20151223')
+    expect(result.upcomingConsolidatedCelex).toBe('02015L2366-20240408')
+    expect(result.asOf).toBe('2020-03-01')
+    const [restUrl] = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(restUrl).toContain('/celex/02015L2366-20151223')
+  })
+
+  it('CO-D9 – as-of date before the earliest consolidation: throws naming both dates and eurlex_fetch', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(PSD2))
+
+    const client = new CellarClient({ now: at('2026-12-04T10:00:00Z') })
+    const error = await client
+      .fetchConsolidated('dir', 2015, 2366, 'ENG', '2015-01-01')
+      .catch((e: Error) => e)
+
+    expect(error).toBeInstanceOf(Error)
+    const message = (error as Error).message
+    expect(message).toContain('2015-01-01')
+    expect(message).toContain('2015-12-23')
+    expect(message).toContain('02015L2366-20151223')
+    expect(message).toContain('eurlex_fetch')
+    expect(mockFetch).toHaveBeenCalledTimes(1)
   })
 })
