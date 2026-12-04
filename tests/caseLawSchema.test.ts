@@ -74,3 +74,28 @@ describe('caseLawInputSchema (at-least-one refinement)', () => {
     )
   })
 })
+
+describe('caseLawInputSchema provision (#89)', () => {
+  it('accepts a provision together with related_celex', () => {
+    const parsed = caseLawInputSchema.parse({ related_celex: '32016R0679', provision: '17(1)(b)' })
+    expect(parsed.provision).toBe('17(1)(b)')
+  })
+
+  it('rejects a provision without related_celex', () => {
+    expect(() => caseLawInputSchema.parse({ query: 'Schrems', provision: '17' })).toThrow(
+      /provision requires related_celex/,
+    )
+  })
+
+  it('rejects an unrecognised provision with the accepted forms', () => {
+    expect(() =>
+      caseLawInputSchema.parse({ related_celex: '32016R0679', provision: '17 Abs. 1' }),
+    ).toThrow(/Unrecognised provision.*17 Abs\. 1/)
+  })
+
+  it('caps the provision length', () => {
+    expect(() =>
+      caseLawSchema.parse({ related_celex: '32016R0679', provision: 'x'.repeat(41) }),
+    ).toThrow()
+  })
+})

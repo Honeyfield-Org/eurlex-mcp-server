@@ -341,3 +341,189 @@ describe('hyphenVariants()', () => {
     expect(hyphenVariants('C‑131/12')).toEqual(['C-131/12', 'C‐131/12', 'C‑131/12'])
   })
 })
+
+describe('provision filter (#89)', () => {
+  const client = new CellarClient()
+
+  // One SPARQL row of the provision query: a ruling with its grouped hits
+  // ("how|code|paragraphs").
+  function ruling(celex: string, date: string, hits: string[], resType = 'JUDG') {
+    return {
+      celex: { type: 'literal', value: celex },
+      title: { type: 'literal', value: `Ruling ${celex}` },
+      date: { type: 'literal', value: date },
+      resType: { type: 'literal', value: resType },
+      hits: { type: 'literal', value: hits.join(';') },
+    }
+  }
+
+  function mockRows(rows: ReturnType<typeof ruling>[]) {
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: rows } }) })
+  }
+
+  it('PF1 – anchors a per-ruling subquery on the act and both annotated relations', () => {
+    const sparql = client.buildCaseLawQuery(
+      params({ related_celex: '32016R0679', provision: '17(1)(b)' }),
+    )
+    expect(sparql).toContain(
+      'SELECT ?work (GROUP_CONCAT(DISTINCT ?hit; separator=";") AS ?hits) WHERE {',
+    )
+    expect(sparql).toContain('?act cdm:resource_legal_id_celex "32016R0679"^^xsd:string .')
+    expect(sparql).toContain(
+      '(cdm:case-law_interpretes_resource_legal annot:reference_to_modified_location "interprets")',
+    )
+    expect(sparql).toContain('(cdm:work_cites_work annot:fragment_cited_target "cites")')
+    expect(sparql).toContain(
+      'FILTER(REGEX(STR(?prov), "^A0*17(PT|P)0*1((SNT|L)[0-9]+)*(PT|L)B([^A-Z]|L[0-9]|PT|SNT|$)"))',
+    )
+    expect(sparql).toContain('OPTIONAL { ?ax annot:fragment_citing_source ?paras . }')
+    expect(sparql).toContain(
+      'BIND(CONCAT(?how, "|", STR(?prov), "|", COALESCE(STR(?paras), "")) AS ?hit)',
+    )
+    // Only case law counts toward the inner cap.
+    expect(sparql).toContain('FILTER(STR(?anchorSector) = "6")')
+    // Grouped per ruling, with an inner LIMIT that keeps Virtuoso from inlining
+    // the anchor (timeout with type=JUDG).
+    expect(sparql).toMatch(/      \} GROUP BY \?work LIMIT 5000\n    \}/)
+    expect(sparql).toContain('PREFIX annot: <http://publications.europa.eu/ontology/annotation#>')
+    expect(sparql).toContain('PREFIX owl: <http://www.w3.org/2002/07/owl#>')
+  })
+
+  it('PF2 – replaces the plain interprets anchor, fetches all rows, no ORDER BY', () => {
+    const sparql = client.buildCaseLawQuery(
+      params({ related_celex: '32016R0679', provision: '17', limit: 5 }),
+    )
+    expect(sparql).not.toContain('?actCelex')
+    expect(sparql).not.toContain('ORDER BY')
+    expect(sparql).toMatch(/\nLIMIT 10000$/)
+    expect(sparql).toContain('SELECT DISTINCT ?work ?celex ?ecli ?title ?date ?resType ?hits WHERE {')
+  })
+
+  it('PF3 – the subquery comes before the type/court filters', () => {
+    const sparql = client.buildCaseLawQuery(
+      params({
+        related_celex: '32016R0679',
+        provision: '17',
+        type: 'JUDG',
+        court: 'COURT_JUSTICE',
+      }),
+    )
+    expect(sparql.indexOf('owl:annotatedTarget')).toBeLessThan(sparql.indexOf('resource-type/JUDG'))
+    expect(sparql.indexOf('owl:annotatedTarget')).toBeLessThan(
+      sparql.indexOf('corporate-body/CJ'),
+    )
+  })
+
+  it('PF4 – an unparseable provision, or one without related_celex, throws before any request', () => {
+    expect(() =>
+      client.buildCaseLawQuery(params({ related_celex: '32016R0679', provision: 'xyz' })),
+    ).toThrow('Unrecognised provision "xyz".')
+    expect(() => client.buildCaseLawQuery(params({ query: 'Schrems', provision: '17' }))).toThrow(
+      'provision requires related_celex',
+    )
+  })
+
+  it('PF5 – aggregates hits per ruling and ranks subject > discussed > mentioned', async () => {
+    mockRows([
+      // mentioned: one paragraph, newest
+      ruling('62023CJ0416', '2025-01-09', ['cites|A17|N 45']),
+      // discussed: several paragraphs across two provision codes
+      ruling('62023CJ0046', '2024-03-14', ['cites|A17P1|N 8 20 24', 'cites|A17P1LD|N 38']),
+      // subject via paragraph 1, no interprets tag
+      ruling('62023CJ0200', '2024-10-04', ['cites|A17|N 1 22 46']),
+      // subject via interprets tag (no paragraphs), plus a cites hit
+      ruling('62020CJ0460', '2022-12-08', ['interprets|A17P3LA|', 'cites|A17P3LA|N 1 26 34 - 36']),
+    ])
+
+    const result = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '17' }),
+    )
+
+    expect(result.results.map((r) => r.celex)).toEqual([
+      '62020CJ0460', // subject, 5 paragraphs
+      '62023CJ0200', // subject, 3 paragraphs
+      '62023CJ0046', // discussed
+      '62023CJ0416', // mentioned
+    ])
+    expect(result.total).toBe(4)
+    expect(result.total_matched).toBe(4)
+    expect(result.truncated).toBe(false)
+    expect(result.results[0].provision_match).toEqual({
+      relevance: 'subject',
+      relations: ['interprets', 'cites'],
+      provisions: ['A17P3LA'],
+      citing_paragraphs: [1, 26, 34, 35, 36],
+    })
+    expect(result.results[2].provision_match).toEqual({
+      relevance: 'discussed',
+      relations: ['cites'],
+      provisions: ['A17P1', 'A17P1LD'],
+      citing_paragraphs: [8, 20, 24, 38],
+    })
+    expect(result.results[3].provision_match?.relevance).toBe('mentioned')
+  })
+
+  it('PF6 – a hit without citing paragraphs is "mentioned"; a ruling repeated per type merges; ties sort by date', async () => {
+    mockRows([
+      ruling('62019CJ0001', '2020-01-01', ['cites|A17|']),
+      ruling('62021CJ0001', '2022-01-01', ['cites|A17|']),
+      ruling('62021CJ0001', '2022-01-01', ['cites|A17|'], 'ORDER'),
+    ])
+
+    const result = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '17' }),
+    )
+
+    expect(result.results.map((r) => r.celex)).toEqual(['62021CJ0001', '62019CJ0001'])
+    expect(result.results[0].provision_match).toEqual({
+      relevance: 'mentioned',
+      relations: ['cites'],
+      provisions: ['A17'],
+      citing_paragraphs: [],
+    })
+  })
+
+  it('PF7 – slices the ranked list to limit; total_matched keeps the full count', async () => {
+    mockRows([
+      ruling('62020CJ0001', '2020-01-01', ['cites|A17|N 5']),
+      ruling('62021CJ0001', '2021-01-01', ['interprets|A17|']),
+      ruling('62022CJ0001', '2022-01-01', ['cites|A17|N 5 6']),
+    ])
+
+    const result = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '17', limit: 2 }),
+    )
+
+    expect(result.results.map((r) => r.celex)).toEqual(['62021CJ0001', '62022CJ0001'])
+    expect(result.total).toBe(2)
+    expect(result.total_matched).toBe(3)
+  })
+
+  it('PF8 – without provision, entries carry no provision_match and no match counts', async () => {
+    mockRows([ruling('62020CJ0001', '2020-01-01', ['cites|A17|N 5'])])
+    const result = await client.caseLawQuery(params({ related_celex: '32016R0679' }))
+    expect(result.results[0].provision_match).toBeUndefined()
+    expect(result.total_matched).toBeUndefined()
+    expect(result.truncated).toBeUndefined()
+  })
+
+  it('PF9 – reaching the row cap sets truncated', async () => {
+    const rows = Array.from({ length: 10000 }, (_, i) =>
+      ruling(`6${String(i).padStart(4, '0')}CJ0001`, '2020-01-01', ['cites|A17|N 5']),
+    )
+    mockRows(rows)
+    const result = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '17' }),
+    )
+    expect(result.truncated).toBe(true)
+    expect(result.total_matched).toBe(10000)
+  })
+
+  it('PF10 – malformed hits are skipped', async () => {
+    mockRows([ruling('62020CJ0001', '2020-01-01', ['', 'cites', 'cites|A17|N 5'])])
+    const result = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '17' }),
+    )
+    expect(result.results[0].provision_match?.provisions).toEqual(['A17'])
+  })
+})

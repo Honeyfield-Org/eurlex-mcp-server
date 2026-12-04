@@ -15,6 +15,8 @@ import {
   CONSOLIDATED_CELEX_CACHE_MAX_ENTRIES,
   CONSOLIDATED_VERSIONS_LIMIT,
   CONSOLIDATION_TIME_ZONE,
+  CASE_LAW_PROVISION_ROW_LIMIT,
+  CASE_LAW_PROVISION_WORK_LIMIT,
   METADATA_CACHE_TTL_MS,
   METADATA_CACHE_MAX_ENTRIES,
 } from '../constants.js';
@@ -30,6 +32,7 @@ import type {
   CaseLawQueryParams,
   CaseLawEntry,
   CaseLawResult,
+  ProvisionMatch,
   TranspositionQueryParams,
   TranspositionEntry,
   TranspositionResult,
@@ -44,6 +47,7 @@ import {
   normalizeEliToCanonicalUri,
   normalizeOjRefToResourceUri,
 } from './identifiers.js';
+import { parseCitingParagraphs, parseProvision, provisionRegex } from './provision.js';
 import { TtlCache } from './ttlCache.js';
 
 /**
@@ -126,9 +130,21 @@ interface CaseLawSparqlResponse {
       title: SparqlBindingValue;
       date?: SparqlBindingValue;
       resType: SparqlBindingValue;
+      /**
+       * Provision filter only: the ruling's matches, `;`-separated, each
+       * "how|code|paragraphs" — e.g. "cites|A17P1|N 1 26;interprets|A17P1|".
+       */
+      hits?: SparqlBindingValue;
     }[];
   };
 }
+
+/** Rank of a provision-match relevance level; lower sorts first. */
+const PROVISION_RELEVANCE_RANK: Record<ProvisionMatch['relevance'], number> = {
+  subject: 0,
+  discussed: 1,
+  mentioned: 2,
+};
 
 /** Shape of the transposition (NIM) SPARQL JSON results */
 interface TranspositionSparqlResponse {
@@ -1032,8 +1048,46 @@ export class CellarClient {
       whereLines.push('    OPTIONAL { ?work cdm:case-law_ecli ?ecli . }');
     }
 
-    // Case law interpreting a given legal act.
-    if (params.related_celex) {
+    // Case law tied to one provision of the act (#89). Replaces the plain
+    // interprets-relation below: the provision sits in owl:Axiom annotations on
+    // both the interprets and the cites relation, so both are matched and each
+    // row says which. Anchored on the act's CELEX literal, the REGEX only scans
+    // that act's annotations — never all literals. The regex is built from
+    // parsed digits/letters only. The anchor is a subquery with its own LIMIT,
+    // which Virtuoso cannot inline, so it is evaluated first. Inline (and as a
+    // subquery without LIMIT) a constant resource-type (type=JUDG) became the
+    // driving pattern and timed out (live 2026-12-04, GDPR Art. 17(1), recital
+    // 39); with the inner LIMIT the same query answers in seconds. It groups per
+    // ruling and keeps only sector 6, so its LIMIT counts rulings, not
+    // annotation rows (EU trade mark regulation Art. 8: 3919 rows, 2192 works —
+    // a row cap silently dropped rulings; fixed after review).
+    const provision = params.provision ? parseProvision(params.provision) : null;
+    if (params.provision && !provision) {
+      throw new Error(`Unrecognised provision "${params.provision}".`);
+    }
+    if (provision && !params.related_celex) {
+      throw new Error('provision requires related_celex (the act the provision belongs to).');
+    }
+    if (provision && params.related_celex) {
+      whereLines.unshift(
+        '    {',
+        '      SELECT ?work (GROUP_CONCAT(DISTINCT ?hit; separator=";") AS ?hits) WHERE {',
+        '        VALUES (?rel ?ann ?how) {',
+        '          (cdm:case-law_interpretes_resource_legal annot:reference_to_modified_location "interprets")',
+        '          (cdm:work_cites_work annot:fragment_cited_target "cites")',
+        '        }',
+        `        ?act cdm:resource_legal_id_celex "${escapeSparqlString(params.related_celex)}"^^xsd:string .`,
+        '        ?ax owl:annotatedTarget ?act ; owl:annotatedProperty ?rel ; owl:annotatedSource ?work ; ?ann ?prov .',
+        `        FILTER(REGEX(STR(?prov), "${escapeSparqlString(provisionRegex(provision))}"))`,
+        '        ?work cdm:resource_legal_id_sector ?anchorSector .',
+        '        FILTER(STR(?anchorSector) = "6")',
+        '        OPTIONAL { ?ax annot:fragment_citing_source ?paras . }',
+        '        BIND(CONCAT(?how, "|", STR(?prov), "|", COALESCE(STR(?paras), "")) AS ?hit)',
+        `      } GROUP BY ?work LIMIT ${CASE_LAW_PROVISION_WORK_LIMIT}`,
+        '    }',
+      );
+    } else if (params.related_celex) {
+      // Case law interpreting a given legal act.
       whereLines.push(
         '    ?act cdm:resource_legal_id_celex ?actCelex .',
         `    FILTER(STR(?actCelex) = "${escapeSparqlString(params.related_celex)}")`,
@@ -1081,6 +1135,21 @@ export class CellarClient {
     const hasNarrowAnchor = Boolean(params.celex_id || params.ecli || params.related_celex);
     const oversampledLimit = Math.min(params.limit * 3, 150);
 
+    if (provision) {
+      // All rows, no ORDER BY: caseLawQuery aggregates per ruling and ranks.
+      return [
+        'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+        'PREFIX annot: <http://publications.europa.eu/ontology/annotation#>',
+        'PREFIX owl: <http://www.w3.org/2002/07/owl#>',
+        'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
+        '',
+        'SELECT DISTINCT ?work ?celex ?ecli ?title ?date ?resType ?hits WHERE {',
+        ...whereLines,
+        '}',
+        `LIMIT ${CASE_LAW_PROVISION_ROW_LIMIT}`,
+      ].join('\n');
+    }
+
     const lines = [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
       'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
@@ -1118,6 +1187,20 @@ export class CellarClient {
       type: b.resType.value,
       eurlex_url: `${EURLEX_BASE}/${httpLang}/TXT/?uri=CELEX:${b.celex.value}`,
     }));
+
+    if (params.provision) {
+      const ranked = rankProvisionMatches(entries, data.results.bindings);
+      const results = ranked.slice(0, params.limit);
+      return {
+        results,
+        total: results.length,
+        total_matched: ranked.length,
+        // Either cap reached: the match list may be incomplete.
+        truncated:
+          ranked.length >= CASE_LAW_PROVISION_WORK_LIMIT ||
+          data.results.bindings.length >= CASE_LAW_PROVISION_ROW_LIMIT,
+      };
+    }
 
     const limited = sortDedupSlice(entries, params.limit);
     return { results: limited, total: limited.length };
@@ -1846,3 +1929,75 @@ export class CellarClient {
  * CellarClient()` per call would make the caching above pointless.
  */
 export const sharedCellarClient = new CellarClient();
+
+/**
+ * Aggregates provision-filter rows (one per ruling x resource type x title, each
+ * carrying the ruling's `hits`) into one entry per ruling and ranks them (#89). Relevance: "subject" when the
+ * ruling is tagged as interpreting the provision or cites it in paragraph 1 —
+ * where the Court states what the case concerns ("This request ... concerns the
+ * interpretation of ..."); "discussed" when cited in two or more paragraphs;
+ * else "mentioned". The paragraph-1 signal is a heuristic, spot-checked live on
+ * 2026-12-04 (C-200/23 cites GDPR Art. 17 in para. 1 without an interprets tag;
+ * C-416/23 cites it once, in para. 45, and is about Art. 57). Sorted by
+ * relevance, then number of citing paragraphs, then date (newest first).
+ * `entries` and `bindings` are index-aligned.
+ */
+function rankProvisionMatches(
+  entries: CaseLawEntry[],
+  bindings: CaseLawSparqlResponse['results']['bindings'],
+): CaseLawEntry[] {
+  const byCelex = new Map<
+    string,
+    { entry: CaseLawEntry; relations: Set<string>; provisions: Set<string>; paras: Set<number> }
+  >();
+
+  entries.forEach((entry, i) => {
+    const b = bindings[i];
+    let agg = byCelex.get(entry.celex);
+    if (!agg) {
+      agg = { entry, relations: new Set(), provisions: new Set(), paras: new Set() };
+      byCelex.set(entry.celex, agg);
+    }
+    for (const hit of (b.hits?.value ?? '').split(';')) {
+      const [how, prov, paras] = hit.split('|');
+      if (!how || !prov) continue;
+      agg.relations.add(how);
+      agg.provisions.add(prov);
+      for (const n of parseCitingParagraphs(paras ?? '')) agg.paras.add(n);
+    }
+  });
+
+  const ranked: (CaseLawEntry & { provision_match: ProvisionMatch })[] = [...byCelex.values()].map(
+    ({ entry, relations, provisions, paras }) => {
+      const citing = [...paras].sort((a, b) => a - b);
+      const relevance: ProvisionMatch['relevance'] =
+        relations.has('interprets') || paras.has(1)
+          ? 'subject'
+          : citing.length >= 2
+            ? 'discussed'
+            : 'mentioned';
+      return {
+        ...entry,
+        provision_match: {
+          relevance,
+          relations: (['interprets', 'cites'] as const).filter((r) => relations.has(r)),
+          provisions: [...provisions].sort(),
+          citing_paragraphs: citing,
+        },
+      };
+    },
+  );
+
+  return ranked.sort((a, b) => {
+    const ma = a.provision_match;
+    const mb = b.provision_match;
+    const byRank = PROVISION_RELEVANCE_RANK[ma.relevance] - PROVISION_RELEVANCE_RANK[mb.relevance];
+    if (byRank !== 0) return byRank;
+    const byParas = mb.citing_paragraphs.length - ma.citing_paragraphs.length;
+    if (byParas !== 0) return byParas;
+    if (a.date === b.date) return 0;
+    if (a.date === '') return 1;
+    if (b.date === '') return -1;
+    return a.date < b.date ? 1 : -1;
+  });
+}
