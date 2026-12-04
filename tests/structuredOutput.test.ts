@@ -148,6 +148,7 @@ const TOOL_NAMES = [
   'eurlex_structure',
   'eurlex_summary',
   'eurlex_sparql',
+  'eurlex_guide',
 ] as const
 
 // ---------------------------------------------------------------------------
@@ -188,7 +189,7 @@ afterEach(async () => {
 })
 
 // ===========================================================================
-// outputSchema exposure — tools/list must advertise an outputSchema for all 11
+// outputSchema exposure — tools/list must advertise an outputSchema for all 12
 // ===========================================================================
 describe('outputSchema exposure (tools/list)', () => {
   it('every tool advertises an outputSchema object', async () => {

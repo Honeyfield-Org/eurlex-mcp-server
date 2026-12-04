@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-const GUIDE_TEXT = `# EUR-Lex Research Guide
+/** The full research guide. Served by the `eurlex_guide` prompt and the `eurlex_guide` tool. */
+export const GUIDE_TEXT = `# EUR-Lex Research Guide
 
 ## Available tools
 
@@ -41,6 +42,9 @@ Runs a raw, read-only SPARQL query directly against the Cellar endpoint for ques
 - 3 = EU secondary legislation (regulations, directives, decisions)
 - Then: year (4 digits) + type letter + document number
 - Examples: 32024R1689 (AI Act), 32016R0679 (GDPR), 32022L2555 (NIS2)
+- 6 = case law: 6 + year of the case number + document code + 4-digit case number
+- Document codes: CJ / TJ judgment, CO / TO order, CC Advocate General opinion (C = Court of Justice, T = General Court)
+- Examples: judgment C-131/12 (Google Spain) → 62012CJ0131, order T-548/25 → 62025TO0548
 
 ## Type letter → resource_type mapping
 | CELEX letter | resource_type | Meaning |
