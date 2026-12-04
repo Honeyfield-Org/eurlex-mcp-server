@@ -83,9 +83,13 @@ describe('resolveEliToCelex()', () => {
       .resolveEliToCelex('dir/2015/2366/2025-06-01')
       .catch((e: Error) => e)
 
-    expect((error as Error).message).toContain('2025-06-01')
-    expect((error as Error).message).toContain('eurlex_consolidated')
-    expect((error as Error).message).toMatch(/\bdate\b/)
+    const message = (error as Error).message
+    expect(message).toContain('2025-06-01')
+    expect(message).toContain('eurlex_consolidated')
+    expect(message).toMatch(/\bdate\b/)
+    // The cause is not known: the act itself may be wrong.
+    expect(message).toMatch(/wrong act|no such act/i)
+    expect(message).toContain('eurlex_fetch')
   })
 
   it('R-ELI4 – malformed ELI is rejected before any network call', async () => {

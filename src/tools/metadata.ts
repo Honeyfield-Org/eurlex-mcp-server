@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
+import { CELEX_REGEX } from '../constants.js';
 import {
   metadataSchema,
   metadataInputSchema,
@@ -25,6 +26,16 @@ export async function handleEurlexMetadata(input: {
     // Resolve whichever identifier was given to a CELEX ID (celex_id passes
     // through with no network call; eli/oj_ref are looked up via SPARQL).
     const celexId = await sharedCellarClient.resolveCelexId(parsed);
+    // A dated ELI resolves to a consolidated version (e.g. 02015L2366-20250117,
+    // issue #86). Its Cellar work carries little of the act's metadata, so
+    // point to the act itself instead of returning a sparse result.
+    if (!CELEX_REGEX.test(celexId)) {
+      throw new Error(
+        `The ELI "${parsed.eli ?? ''}" names a consolidated version (${celexId}), not the act. ` +
+          'eurlex_metadata describes the act itself: pass its ELI without the date, or its CELEX ID. ' +
+          'Read the consolidated text with eurlex_fetch or eurlex_consolidated.',
+      );
+    }
 
     // SPARQL (2–10 s) and the REST notice (~0.5 s) run in parallel; the notice
     // is optional — on failure the SPARQL result stands (dates typed 'unknown')

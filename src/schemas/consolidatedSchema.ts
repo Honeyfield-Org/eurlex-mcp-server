@@ -47,7 +47,7 @@ export const consolidatedSchema = z
       .refine(isCalendarDate, 'date is not a valid calendar date')
       .optional()
       .describe(
-        'As-of date (YYYY-MM-DD), e.g. the date of a judgment: returns the consolidated version that applied on that day, i.e. the newest consolidation dated on or before it. Omit for the version that applies today. Future dates are allowed (EUR-Lex publishes some consolidations before they apply).',
+        'As-of date (YYYY-MM-DD), e.g. the date of a judgment: returns the consolidated version that applied on that day, i.e. the newest consolidation EUR-Lex holds dated on or before it. Omit for the version that applies today. Future dates are allowed (EUR-Lex publishes some consolidations before they apply).',
       ),
     language: LANGUAGE_ENUM.default(DEFAULT_LANGUAGE).describe(
       'Language of the returned text, as a Cellar 3-letter code (any of the 24 official EU languages, e.g. DEU, ENG, FRA, POL, SPA)',
@@ -130,7 +130,11 @@ export const consolidatedOutputSchema = z.object({
     .int()
     .nullable()
     .describe('Offset to request next, or null when there is no more content'),
-  eli_url: z.string().describe('ELI URL of the consolidated act'),
+  eli_url: z
+    .string()
+    .describe(
+      'ELI of the returned consolidated version (the act ELI plus the version date, e.g. "http://data.europa.eu/eli/dir/2015/2366/2025-01-17"); the act ELI when the version is undated',
+    ),
   consolidated_celex: z
     .string()
     .describe('Resolved consolidated CELEX, e.g. "02016R0679-20160504"'),

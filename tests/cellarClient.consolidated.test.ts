@@ -542,3 +542,41 @@ describe('fetchConsolidated() with an as-of date – issue #86', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('fetchConsolidated() – review follow-ups (issue #86)', () => {
+  it('CO-D10 – eli_url is the dated ELI of the returned version', async () => {
+    mockFetch
+      .mockResolvedValueOnce(mockSparqlCelexListResponse(PSD2))
+      .mockResolvedValueOnce(mockDocumentResponse('<html><body>x</body></html>'))
+
+    const client = new CellarClient({ now: at('2026-12-04T10:00:00Z') })
+    const result = await client.fetchConsolidated('dir', 2015, 2366, 'ENG', '2024-06-30')
+
+    expect(result.eliUrl).toBe('http://data.europa.eu/eli/dir/2015/2366/2024-04-08')
+  })
+
+  it('CO-D11 – an undated bare consolidation keeps the base ELI', async () => {
+    mockFetch
+      .mockResolvedValueOnce(mockSparqlCelexListResponse(['02013L0034']))
+      .mockResolvedValueOnce(mockDocumentResponse('<html><body>x</body></html>'))
+
+    const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
+    const result = await client.fetchConsolidated('dir', 2013, 34, 'ENG')
+
+    expect(result.eliUrl).toBe('http://data.europa.eu/eli/dir/2013/34')
+  })
+
+  it('CO-D12 – with a date and only an undated consolidation, the error says to omit date', async () => {
+    mockFetch.mockResolvedValueOnce(mockSparqlCelexListResponse(['02013L0034']))
+
+    const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
+    const error = await client
+      .fetchConsolidated('dir', 2013, 34, 'ENG', '2020-01-01')
+      .catch((e: Error) => e)
+
+    const message = (error as Error).message
+    expect(message).toContain('02013L0034')
+    expect(message).toMatch(/undated/)
+    expect(message).toMatch(/without date|omit date/)
+  })
+})

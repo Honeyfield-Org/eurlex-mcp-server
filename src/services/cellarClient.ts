@@ -1581,9 +1581,10 @@ export class CellarClient {
       const lastSegment = canonical.slice(canonical.lastIndexOf('/') + 1);
       if (isEliVersionDate(lastSegment)) {
         throw new Error(
-          `Could not resolve ELI "${eli}" (${canonical}) to a CELEX ID: no consolidated version is dated exactly ${lastSegment}. ` +
-            'A dated ELI resolves only on the date of a consolidated version. For the version that applied on a given date, ' +
-            'call eurlex_consolidated with date set to that date; its consolidated_celex works as celex_id here.',
+          `Could not resolve ELI "${eli}" (${canonical}) to a CELEX ID: no consolidated version has this ELI ` +
+            `(wrong act, or no consolidation of it dated exactly ${lastSegment}). ` +
+            'A dated ELI resolves only on the exact date of a consolidated version. For the version that applied on a given date, ' +
+            'call eurlex_consolidated with date set to that date; its consolidated_celex works as celex_id in eurlex_fetch and eurlex_structure.',
         );
       }
       throw new Error(
@@ -1796,6 +1797,17 @@ export class CellarClient {
             'EUR-Lex may not hold consolidations for earlier periods. Use eurlex_fetch with the CELEX ID for the original OJ version.',
         );
       }
+      if (asOfDate !== undefined) {
+        const undated = (await this.listConsolidatedCelexes(docType, year, number)).find(
+          (celex) => consolidatedCelexStamp(celex) === null,
+        );
+        if (undated) {
+          throw new Error(
+            `The only consolidated version of ${docType}/${year}/${number} (${undated}) is undated, so it cannot be matched to ${asOf}. ` +
+              'Call eurlex_consolidated without date to read it, or eurlex_fetch with the CELEX ID for the original OJ version.',
+          );
+        }
+      }
       if (upcomingConsolidatedCelex && upcomingStamp) {
         throw new Error(
           `No consolidated version of ${docType}/${year}/${number} applies yet: the earliest consolidation (${upcomingConsolidatedCelex}) is dated ${stampToIsoDate(upcomingStamp)}, which is in the future. ` +
@@ -1816,7 +1828,13 @@ export class CellarClient {
       notAcceptableError: `Consolidated document ${consolidatedCelex} is not available in XHTML format. Older documents may only exist as PDF on EUR-Lex.`,
     });
 
-    const eliUrl = `http://data.europa.eu/eli/${docType}/${year}/${number}`;
+    // Each consolidated version has its own ELI: the act's ELI plus the
+    // version date (probed 2026-12-04: ".../dir/2015/2366/2025-01-17" and
+    // ".../reg/2016/679/2016-05-04" resolve to their consolidated CELEX). An
+    // undated bare CELEX keeps the act's ELI.
+    const actEli = `http://data.europa.eu/eli/${docType}/${year}/${number}`;
+    const versionStamp = consolidatedCelexStamp(consolidatedCelex);
+    const eliUrl = versionStamp ? `${actEli}/${stampToIsoDate(versionStamp)}` : actEli;
     return { content, eliUrl, consolidatedCelex, upcomingConsolidatedCelex, asOf };
   }
 }
