@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 MCP server for EU law via the EUR-Lex **Cellar** API (SPARQL + REST). Exposes
-**11 read-only tools** and one guide prompt over two transports: **stdio** and
+**12 read-only tools**, one guide prompt and short server `instructions` over two transports: **stdio** and
 **Streamable HTTP**. No API key — Cellar is a public endpoint.
 
 ## Quick Start
@@ -69,7 +69,8 @@ follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`,
 src/
 ├── index.ts              # Entry point (stdio transport)
 ├── http.ts               # Entry point (Streamable HTTP, Express, per-session)
-├── server.ts             # createServer(): registers 11 tools + the guide prompt
+├── server.ts             # createServer(): server instructions + registers 12 tools + the guide prompt
+├── instructions.ts       # SERVER_INSTRUCTIONS sent on initialize (< 2048 chars, Claude Code truncates)
 ├── version.ts            # Shared VERSION constant (from package.json)
 ├── constants.ts          # Endpoints, timeouts, cache TTLs, CELEX_REGEX, RESOURCE_TYPES, SPARQL limits
 ├── languages.ts          # EU_LANGUAGES (24) — single source of truth; LANGUAGE_ENUM, LANGUAGE_ISO_MAP, DEFAULT_LANGUAGE
@@ -91,7 +92,8 @@ src/
 │   ├── search.ts          # handleEurlexSearch + registerSearchTool(server)
 │   └── …
 └── prompts/
-    └── guide.ts           # `eurlex_guide` prompt: CDM cheat sheet + tool overview + search strategy
+    └── guide.ts           # GUIDE_TEXT + `eurlex_guide` prompt: CDM cheat sheet + tool overview + search strategy
+                           # (src/tools/guide.ts serves it, minus the tool overview, as the `eurlex_guide` tool)
 ```
 
 **The layering that matters:** `src/tools/*` are *thin* — they validate input,
@@ -126,13 +128,16 @@ Follow the schema → tool → client → registration chain:
 4. **Registration**: `server.registerTool(name, { description, inputSchema:
    schema.shape, outputSchema: schema.shape, annotations }, handler)`.
    `annotations` carries the display `title` plus `readOnlyHint: true`,
-   `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` (all
-   tools are read-only against an external API). Add the `register…` call to
+   `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` (the
+   tools are read-only against an external API; only `eurlex_guide`, a static
+   text, has `openWorldHint: false`). Add the `register…` call to
    `createServer()` in `src/server.ts`.
 5. **Sync docs**: tool `description`s are **self-contained** (an LLM picks a tool
-   from the description alone). When tools change, update **both** the
-   `eurlex_guide` prompt (`src/prompts/guide.ts`) and `README.md` — they are kept
-   in sync by hand.
+   from the description alone). When tools change, update the
+   `eurlex_guide` prompt (`src/prompts/guide.ts`), the server instructions
+   (`src/instructions.ts`, routing only, keep under 2048 chars) and `README.md` —
+   they are kept in sync by hand. `tests/instructions.test.ts` fails if a
+   registered tool is missing from the instructions.
 
 ### CellarClient internals
 
@@ -245,7 +250,7 @@ so a reverse proxy in front must forward `Host` **unchanged** (e.g. nginx
 `proxy_set_header Host $host;`), including the port if non-default — otherwise
 every request is rejected.
 
-## MCP Tools (11)
+## MCP Tools (12)
 
 All read-only. Language-aware tools accept any of the 24 official EU languages as
 a Cellar 3-letter code (default `ENG`, or `EURLEX_DEFAULT_LANGUAGE` if set — see
@@ -265,9 +270,12 @@ a Cellar 3-letter code (default `ENG`, or `EURLEX_DEFAULT_LANGUAGE` if set — s
 | `eurlex_structure` | Document outline with plain-text offsets |
 | `eurlex_summary` | Plain-language LEGISSUM summary |
 | `eurlex_sparql` | Raw read-only `SELECT`/`ASK` escape hatch |
+| `eurlex_guide` | Returns the research guide (the prompt minus its tool overview), incl. the CDM cheat sheet |
 
 Plus the **`eurlex_guide`** prompt — a CDM ontology cheat sheet and tool-routing
-guide (mainly for driving `eurlex_sparql`).
+guide (mainly for driving `eurlex_sparql`). Prompts are user-controlled in MCP, so
+the same text (minus the per-tool overview) is also the `eurlex_guide` tool, and a short routing version goes out
+as server `instructions` on `initialize` (#88).
 
 ## Cellar Quirks Worth Knowing
 

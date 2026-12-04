@@ -47,16 +47,16 @@ describe('Phase 5 – Smoke Tests', () => {
     expect(Array.isArray(tools)).toBe(true)
   })
 
-  // V18 + V-NEW-7: server exposes exactly 11 tools (count + names)
-  it('V18 – server exposes exactly 11 tools with correct names', async () => {
+  // V18 + V-NEW-7: server exposes exactly 12 tools (count + names)
+  it('V18 – server exposes exactly 12 tools with correct names', async () => {
     const pair = await createTestPair()
     pairs.push(pair)
 
     const { tools } = await pair.client.listTools()
-    expect(tools).toHaveLength(11)
+    expect(tools).toHaveLength(12)
 
     const toolNames = tools.map((t) => t.name).sort()
-    expect(toolNames).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_metadata', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
+    expect(toolNames).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_guide', 'eurlex_metadata', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
   })
 
   // Structured output: every tool advertises an outputSchema in tools/list, so
@@ -66,7 +66,7 @@ describe('Phase 5 – Smoke Tests', () => {
     pairs.push(pair)
 
     const { tools } = await pair.client.listTools()
-    expect(tools).toHaveLength(11)
+    expect(tools).toHaveLength(12)
     for (const tool of tools) {
       expect(tool.outputSchema, `${tool.name} has an outputSchema`).toBeDefined()
       expect((tool.outputSchema as { type?: string }).type).toBe('object')
@@ -83,8 +83,8 @@ describe('Phase 5 – Smoke Tests', () => {
     const { tools: tools1 } = await pair1.client.listTools()
     const { tools: tools2 } = await pair2.client.listTools()
 
-    expect(tools1.map((t) => t.name).sort()).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_metadata', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
-    expect(tools2.map((t) => t.name).sort()).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_metadata', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
+    expect(tools1.map((t) => t.name).sort()).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_guide', 'eurlex_metadata', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
+    expect(tools2.map((t) => t.name).sort()).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_guide', 'eurlex_metadata', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
 
     // They should be distinct object instances
     expect(pair1.server).not.toBe(pair2.server)
@@ -278,6 +278,54 @@ describe('Phase 5 – Smoke Tests', () => {
     // Description names the escape-hatch nature and points at the guide.
     expect(sparql?.description).toContain('SELECT')
     expect(sparql?.description).toContain('eurlex_guide')
+  })
+
+  it('eurlex_guide has title, read-only annotations, and points at eurlex_sparql', async () => {
+    const pair = await createTestPair()
+    pairs.push(pair)
+
+    const { tools } = await pair.client.listTools()
+    const guide = tools.find((t) => t.name === 'eurlex_guide')
+
+    expect(guide?.annotations?.title).toBe('Read the EUR-Lex research guide')
+    expect(guide?.annotations?.readOnlyHint).toBe(true)
+    expect(guide?.annotations?.destructiveHint).toBe(false)
+    expect(guide?.annotations?.idempotentHint).toBe(true)
+    // No external API is touched: the guide is a static text.
+    expect(guide?.annotations?.openWorldHint).toBe(false)
+    expect(guide?.description).toContain('eurlex_sparql')
+  })
+
+  // #88: the model gets the guide's essentials at initialize, without the prompt.
+  it('initialize returns the server instructions', async () => {
+    const pair = await createTestPair()
+    pairs.push(pair)
+
+    const { SERVER_INSTRUCTIONS } = await import('../src/instructions.js')
+    expect(pair.client.getInstructions()).toBe(SERVER_INSTRUCTIONS)
+  })
+
+  // #88: a model can fetch the full guide (incl. CDM cheat sheet) as a tool call.
+  it('eurlex_guide returns the guide as Markdown text and structuredContent', async () => {
+    const pair = await createTestPair()
+    pairs.push(pair)
+
+    const { GUIDE_TEXT } = await import('../src/prompts/guide.js')
+    const { GUIDE_TOOL_TEXT } = await import('../src/tools/guide.js')
+    await pair.client.listTools() // caches output validators: structuredContent is checked
+    const result = await pair.client.callTool({ name: 'eurlex_guide', arguments: {} })
+
+    expect(result.isError).toBeFalsy()
+    expect(result.content).toEqual([{ type: 'text', text: GUIDE_TOOL_TEXT }])
+    expect(result.structuredContent).toEqual({ guide: GUIDE_TOOL_TEXT })
+
+    // The per-tool overview (repeats tools/list) is cut; what the tool is for stays.
+    expect(GUIDE_TOOL_TEXT).not.toContain('## Available tools')
+    expect(GUIDE_TOOL_TEXT.length).toBeLessThan(GUIDE_TEXT.length * 0.7)
+    for (const heading of ['## CELEX numbering scheme', '## CDM cheat sheet', '## Search strategy', '## Languages', '## Limitations']) {
+      expect(GUIDE_TOOL_TEXT).toContain(heading)
+    }
+    expect(GUIDE_TOOL_TEXT).toContain('cdm:resource_legal_id_celex')
   })
 
   // V22: eurlex_guide Prompt abrufbar → server has eurlex_guide prompt registered
