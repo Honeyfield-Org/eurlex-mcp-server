@@ -47,14 +47,21 @@ const MAX_CASE_YEAR = 2099;
 const MULTI_DOCUMENT_SUFFIXES = ['(01)', '(02)', '(03)', '(04)', '(05)'] as const;
 
 /**
- * Prefixed case number: C-131/12, T-548/25, F-1/11, optional 4-digit year
- * (C-131/2012), any common hyphen/en-dash character, and optional P (appeal) or
- * PPU (urgent preliminary ruling) suffix — both identify the case as a whole.
- * Ancillary suffixes (R, DEP, INT, REV, AJ, P(R)) are deliberately NOT matched
- * so they fall back to title search rather than matching the main-proceedings
- * judgment.
+ * Optional leading word prefix commonly copied from citations ("Case C-131/12",
+ * "Rechtssache C-131/12", "Rs. C-131/12", "Affaire C-131/12", "Aff. 26/62").
  */
-const PREFIXED_CASE_RE = /^([CTF])[-\u2010\u2011\u2013](\d{1,4})\/(\d{2}|\d{4})(?:\s*(?:P|PPU))?$/i;
+const CASE_WORD_PREFIX_RE = /^(?:case|rechtssache|rs\.?|affaire|aff\.?)\s+/i;
+
+/**
+ * Prefixed case number: C-131/12, T-548/25, F-1/11, optional 4-digit year
+ * (C-131/2012), any common hyphen/en-dash character (with optional spaces) or
+ * whitespace separator ("C 131/12"), and optional P (appeal) or PPU (urgent
+ * preliminary ruling) suffix — both identify the case as a whole. Ancillary
+ * suffixes (R, DEP, INT, REV, AJ, P(R)) are deliberately NOT matched so they
+ * fall back to title search rather than matching the main-proceedings judgment.
+ */
+const PREFIXED_CASE_RE =
+  /^([CTF])(?:\s*[-\u2010\u2011\u2013]\s*|\s+)(\d{1,4})\/(\d{2}|\d{4})(?:\s*(?:P|PPU))?$/i;
 
 /**
  * Pre-1989 unprefixed case number, e.g. "26/62" (Van Gend en Loos) or "6/64"
@@ -101,7 +108,7 @@ const COURT_FILTER_FOR_PREFIX: Record<CaseCourtCode, string | null> = {
  * out-of-range numbers/years.
  */
 export function parseCaseNumber(input: string): ParsedCaseNumber | null {
-  const trimmed = input.trim();
+  const trimmed = input.trim().replace(CASE_WORD_PREFIX_RE, '');
   if (trimmed === '') return null;
 
   const prefixed = PREFIXED_CASE_RE.exec(trimmed);

@@ -19,11 +19,18 @@ describe('parseCaseNumber()', () => {
     expect(parseCaseNumber('T-1050/23')).toEqual({ court: 'T', year: 2023, number: 1050 })
   })
 
-  it('CN3 – accepts ASCII hyphen, Unicode hyphen (U+2010), non-breaking hyphen (U+2011), and en-dash (U+2013)', () => {
+  it('CN3 – accepts hyphen variants, optional spaces around hyphen/separator, and Case/Rs./Aff. prefixes', () => {
     expect(parseCaseNumber('C-131/12')).toEqual({ court: 'C', year: 2012, number: 131 })
     expect(parseCaseNumber('C\u2010131/12')).toEqual({ court: 'C', year: 2012, number: 131 })
     expect(parseCaseNumber('C\u2011131/12')).toEqual({ court: 'C', year: 2012, number: 131 })
     expect(parseCaseNumber('C\u2013131/12')).toEqual({ court: 'C', year: 2012, number: 131 })
+    expect(parseCaseNumber('C 131/12')).toEqual({ court: 'C', year: 2012, number: 131 })
+    expect(parseCaseNumber('C - 131/12')).toEqual({ court: 'C', year: 2012, number: 131 })
+    expect(parseCaseNumber('Case C-131/12')).toEqual({ court: 'C', year: 2012, number: 131 })
+    expect(parseCaseNumber('Rechtssache C-131/12')).toEqual({ court: 'C', year: 2012, number: 131 })
+    expect(parseCaseNumber('Rs. C-131/12')).toEqual({ court: 'C', year: 2012, number: 131 })
+    expect(parseCaseNumber('Aff. T-548/25')).toEqual({ court: 'T', year: 2025, number: 548 })
+    expect(parseCaseNumber('Affaire 26/62')).toEqual({ court: 'C', year: 1962, number: 26 })
   })
 
   it('CN4 – parses 4-digit years for prefixed case numbers', () => {
@@ -68,7 +75,8 @@ describe('parseCaseNumber()', () => {
     expect(parseCaseNumber('Schrems')).toBeNull()
     expect(parseCaseNumber('Google Spain')).toBeNull()
     expect(parseCaseNumber('C-131/12 Google')).toBeNull()
-    expect(parseCaseNumber('Case C-131/12')).toBeNull()
+    expect(parseCaseNumber('Case Google Spain')).toBeNull()
+    expect(parseCaseNumber('C131/12')).toBeNull()
     expect(parseCaseNumber('62012CJ0131')).toBeNull()
     // Directive 95/46/EC and Regulation 2016/679 must not be mistaken for cases
     expect(parseCaseNumber('95/46')).toBeNull()
