@@ -40,6 +40,7 @@ import type {
 } from '../types.js';
 import { sortDedupSlice } from '../utils.js';
 
+import { caseNumberToCelexCandidates, parseCaseNumber } from './caseNumber.js';
 import { parseNoticeEffectDates } from './cellarNotice.js';
 import { selectEntryIntoForce } from './effectDates.js';
 import {
@@ -997,13 +998,29 @@ export class CellarClient {
    * in both cases so the client-side dedup-by-CELEX (a work can carry several
    * resource-types) cannot drop the result count below the requested `limit`.
    */
-  buildCaseLawQuery(params: CaseLawQueryParams): string {
+  buildCaseLawQuery(params: CaseLawQueryParams, candidateCelexes?: string[]): string {
     // params.language / params.type / params.court are Zod-validated enums; user
     // free-text (query, celex_id, ecli, related_celex) only enters via
     // escapeSparqlString. The 3-letter language code IS the language-URI suffix.
     const lang = params.language;
+    const hasCelexCandidates = Boolean(candidateCelexes && candidateCelexes.length > 0);
 
     const whereLines: string[] = [];
+
+    // Case-number fast-path (#97): anchor on the candidate CELEX IDs with a
+    // typed VALUES block at the very top of WHERE so Virtuoso drives from it
+    // (~150–300 ms vs 17–29 s for the title CONTAINS scan). Plain untyped
+    // literals return 0 rows in Virtuoso because resource_legal_id_celex is
+    // typed xsd:string (probed live 2026-12-08).
+    if (hasCelexCandidates && candidateCelexes) {
+      const valuesList = candidateCelexes
+        .map((id) => `"${escapeSparqlString(id)}"^^xsd:string`)
+        .join(' ');
+      whereLines.push(
+        `    VALUES ?celex { ${valuesList} }`,
+        '    ?work cdm:resource_legal_id_celex ?celex .',
+      );
+    }
 
     // Resource type (case-law procedure type). Same rationale as buildSparqlQuery:
     // BIND the exact filtered type as ?resType so a multi-type work cannot report
@@ -1027,8 +1044,10 @@ export class CellarClient {
       '    FILTER(STR(?sector) = "6")',
     );
 
-    // CELEX identifier (always selected).
-    whereLines.push('    ?work cdm:resource_legal_id_celex ?celex .');
+    // CELEX identifier (always selected; already bound above in VALUES mode).
+    if (!hasCelexCandidates) {
+      whereLines.push('    ?work cdm:resource_legal_id_celex ?celex .');
+    }
     if (params.celex_id) {
       whereLines.push(`    FILTER(STR(?celex) = "${escapeSparqlString(params.celex_id)}")`);
     }
@@ -1117,7 +1136,8 @@ export class CellarClient {
     // Title substring filter. Case numbers ("C-131/12") are spelled with
     // different hyphen characters across titles, so a query holding a hyphen
     // matches any of them (issue #87): an OR of literal CONTAINS, no regex.
-    if (params.query) {
+    // Skipped when candidateCelexes already resolved the case number (#97).
+    if (params.query && !hasCelexCandidates) {
       const clauses = hyphenVariants(params.query).map(
         (variant) => `CONTAINS(LCASE(STR(?title)), LCASE("${escapeSparqlString(variant)}"))`,
       );
@@ -1132,7 +1152,9 @@ export class CellarClient {
       whereLines.push(`    FILTER(?date <= "${params.date_to}"^^xsd:date)`);
     }
 
-    const hasNarrowAnchor = Boolean(params.celex_id || params.ecli || params.related_celex);
+    const hasNarrowAnchor = Boolean(
+      params.celex_id || params.ecli || params.related_celex || hasCelexCandidates,
+    );
     const oversampledLimit = Math.min(params.limit * 3, 150);
 
     if (provision) {
@@ -1173,10 +1195,39 @@ export class CellarClient {
    * (empty dates last), dedup by CELEX (a work can carry multiple
    * resource-types), slice to the requested limit (the SPARQL LIMIT was
    * oversampled).
+   *
+   * Case-number fast-path (#97): when `query` is a standalone CJEU case number
+   * and no other narrow anchor (celex_id / ecli / related_celex) is given,
+   * query its candidate CELEX IDs with VALUES first, falling back to the title
+   * scan only when that returns zero rows (e.g. a later number in a joined
+   * case, or a pending case with only an INFO_JUDICIAL notice). Errors from the
+   * fast-path propagate without falling back.
    */
   async caseLawQuery(params: CaseLawQueryParams): Promise<CaseLawResult> {
-    const sparql = this.buildCaseLawQuery(params);
-    const data = await this.executeSparql<CaseLawSparqlResponse>(sparql);
+    const hasOtherAnchor = Boolean(params.celex_id || params.ecli || params.related_celex);
+    const parsedCase = !hasOtherAnchor && params.query ? parseCaseNumber(params.query) : null;
+
+    let data: CaseLawSparqlResponse | undefined;
+    if (parsedCase) {
+      const candidates = caseNumberToCelexCandidates(parsedCase, {
+        court: params.court,
+        type: params.type,
+      });
+      if (candidates.length === 0) {
+        return { results: [], total: 0 };
+      }
+      const fastSparql = this.buildCaseLawQuery(params, candidates);
+      const fastData = await this.executeSparql<CaseLawSparqlResponse>(fastSparql);
+      if (fastData.results.bindings.length > 0) {
+        data = fastData;
+      }
+    }
+
+    if (!data) {
+      const sparql = this.buildCaseLawQuery(params);
+      data = await this.executeSparql<CaseLawSparqlResponse>(sparql);
+    }
+
     const httpLang = LANGUAGE_ISO_MAP[params.language] ?? DEFAULT_ISO;
 
     const entries: CaseLawEntry[] = data.results.bindings.map((b) => ({

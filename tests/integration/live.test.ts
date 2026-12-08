@@ -309,6 +309,49 @@ describe('Phase 5 – Live Validation', () => {
     expect(result.results.map((r) => r.celex)).toContain('62018CJ0311')
   }, TIMEOUT)
 
+  // CL-LIVE-4 (#97): standalone case numbers resolve via typed CELEX VALUES
+  // fast-path (C-131/12, pre-1989 26/62, T-548/25), while a later number in a
+  // joined case (C-594/12, Digital Rights Ireland) falls back to the title scan.
+  it('CL-LIVE-4: caseLawQuery resolves case numbers via CELEX fast-path and falls back for joined cases', async () => {
+    const googleSpain = await client.caseLawQuery({
+      query: 'C-131/12',
+      court: 'any',
+      type: 'any',
+      language: 'ENG',
+      limit: 10,
+    })
+    expect(googleSpain.results.map((r) => r.celex)).toContain('62012CJ0131')
+    expect(googleSpain.results.map((r) => r.celex)).toContain('62012CC0131')
+
+    const vanGend = await client.caseLawQuery({
+      query: '26/62',
+      court: 'any',
+      type: 'JUDG',
+      language: 'ENG',
+      limit: 10,
+    })
+    expect(vanGend.results.map((r) => r.celex)).toContain('61962CJ0026')
+
+    const gcOrder = await client.caseLawQuery({
+      query: 'T-548/25',
+      court: 'GENERAL_COURT',
+      type: 'ORDER',
+      language: 'ENG',
+      limit: 10,
+    })
+    expect(gcOrder.results.map((r) => r.celex)).toContain('62025TO0548')
+
+    // Second number of joined cases C-293/12 & C-594/12: VALUES misses, title scan finds 62012CJ0293.
+    const joined = await client.caseLawQuery({
+      query: 'C-594/12',
+      court: 'any',
+      type: 'JUDG',
+      language: 'ENG',
+      limit: 10,
+    })
+    expect(joined.results.map((r) => r.celex)).toContain('62012CJ0293')
+  }, TIMEOUT)
+
   // TR-LIVE-1 (Task 4): NIS2 (32022L2555) national implementing measures without a
   // country filter. Exercises the implements-relation + sector-7 CELEX prefix
   // anchor and the total_found COUNT. Probed 2026-07-05: ~285 measures across MS.

@@ -1,0 +1,137 @@
+/**
+ * Pure (network-free) CJEU case-number parser and CELEX candidate builder (#97).
+ *
+ * A CJEU case number determines its sector-6 CELEX identifier(s):
+ *   - C-131/12  → 62012CJ0131 (judgment), 62012CO0131 (order), 62012CC0131 (AG opinion)
+ *   - T-548/25  → 62025TJ0548 (judgment), 62025TO0548 (order), 62025TC0548 (AG opinion, since 2024)
+ *   - F-1/11    → 62011FJ0001 (judgment), 62011FO0001 (order) — Civil Service Tribunal (2005–2016)
+ *   - 26/62     → 61962CJ0026 / CO / CC (pre-1989 unprefixed Court of Justice cases)
+ *
+ * Procedural notices (`CN` / `TN`, resource-type `INFO_JUDICIAL`) are intentionally
+ * omitted from the candidate list: a second number in a joined case (e.g. C-594/12
+ * in Digital Rights Ireland, joined with C-293/12) carries a `62012CN0594` notice
+ * but no `CJ` work of its own. Including `CN` would match that notice and suppress
+ * the title-scan fallback that finds the joined judgment (`62012CJ0293`).
+ */
+
+/** Court prefix letter in CJEU case numbers and sector-6 CELEX IDs. */
+export type CaseCourtCode = 'C' | 'T' | 'F';
+
+export interface ParsedCaseNumber {
+  court: CaseCourtCode;
+  /** Four-digit case year, e.g. 2012 or 1962. */
+  year: number;
+  /** Positive case sequence number (1–9999). */
+  number: number;
+}
+
+/**
+ * First year of the Court of Justice (established 1952). Used as the century
+ * pivot for two-digit years (`52`–`99` → 1952–1999, `00`–`51` → 2000–2051) and
+ * the lower bound of unprefixed pre-1989 case numbers.
+ */
+const COURT_FOUNDED_YEAR = 1952;
+const COURT_FOUNDED_YY = 52;
+const PRE_PREFIX_LAST_YY = 89;
+const MAX_CASE_YEAR = 2099;
+
+/**
+ * Prefixed case number: C-131/12, T-548/25, F-1/11, optional 4-digit year
+ * (C-131/2012), any common hyphen/en-dash character, and optional P (appeal) or
+ * PPU (urgent preliminary ruling) suffix — both identify the case as a whole.
+ * Ancillary suffixes (R, DEP, INT, REV, AJ, P(R)) are deliberately NOT matched
+ * so they fall back to title search rather than matching the main-proceedings
+ * judgment.
+ */
+const PREFIXED_CASE_RE = /^([CTF])[-\u2010\u2011\u2013](\d{1,4})\/(\d{2}|\d{4})(?:\s*(?:P|PPU))?$/i;
+
+/** Pre-1989 unprefixed case number, e.g. "26/62" (Van Gend en Loos) or "6/64" (Costa v ENEL). */
+const PRE_1989_CASE_RE = /^(\d{1,4})\/(\d{2})$/;
+
+/**
+ * Maps each court code to its sector-6 CELEX document-type codes per
+ * `eurlex_case_law` procedure type. Order defines candidate ordering for `type='any'`.
+ */
+const COURT_DOC_CODES: Record<
+  CaseCourtCode,
+  Partial<Record<'JUDG' | 'ORDER' | 'OPIN_AG', string>>
+> = {
+  C: { JUDG: 'CJ', ORDER: 'CO', OPIN_AG: 'CC' },
+  T: { JUDG: 'TJ', ORDER: 'TO', OPIN_AG: 'TC' },
+  // The Civil Service Tribunal had no Advocate General.
+  F: { JUDG: 'FJ', ORDER: 'FO' },
+};
+
+/** Maps a CaseCourtCode to the `eurlex_case_law` `court` filter value, or null for CST (`F`). */
+const COURT_FILTER_FOR_PREFIX: Record<CaseCourtCode, string | null> = {
+  C: 'COURT_JUSTICE',
+  T: 'GENERAL_COURT',
+  F: null,
+};
+
+/**
+ * Parses a standalone CJEU case number into court, 4-digit year, and sequence
+ * number. Returns null for party names, mixed text, legislative numbers like
+ * "95/46" or "2016/679", ancillary-procedure suffixes like "T-201/04 R", or
+ * out-of-range numbers/years.
+ */
+export function parseCaseNumber(input: string): ParsedCaseNumber | null {
+  const trimmed = input.trim();
+  if (trimmed === '') return null;
+
+  const prefixed = PREFIXED_CASE_RE.exec(trimmed);
+  if (prefixed) {
+    const court = prefixed[1].toUpperCase() as CaseCourtCode;
+    const number = Number(prefixed[2]);
+    if (number < 1) return null;
+
+    const rawYear = prefixed[3];
+    const year =
+      rawYear.length === 2
+        ? Number(rawYear) >= COURT_FOUNDED_YY
+          ? 1900 + Number(rawYear)
+          : 2000 + Number(rawYear)
+        : Number(rawYear);
+    if (year < COURT_FOUNDED_YEAR || year > MAX_CASE_YEAR) return null;
+
+    return { court, year, number };
+  }
+
+  const pre1989 = PRE_1989_CASE_RE.exec(trimmed);
+  if (pre1989) {
+    const number = Number(pre1989[1]);
+    const yy = Number(pre1989[2]);
+    if (number < 1 || yy < COURT_FOUNDED_YY || yy > PRE_PREFIX_LAST_YY) return null;
+    return { court: 'C', year: 1900 + yy, number };
+  }
+
+  return null;
+}
+
+/**
+ * Expands a parsed CJEU case number into the candidate sector-6 CELEX IDs that
+ * match the requested `court` and `type` filters. Returns an empty array when
+ * the filter contradicts the case prefix (e.g. `C-131/12` with `GENERAL_COURT`,
+ * or `F-1/11` with `OPIN_AG`).
+ */
+export function caseNumberToCelexCandidates(
+  parsed: ParsedCaseNumber,
+  options: { court: string; type: string },
+): string[] {
+  const expectedCourt = COURT_FILTER_FOR_PREFIX[parsed.court];
+  if (options.court !== 'any' && options.court !== expectedCourt) {
+    return [];
+  }
+
+  const codes = COURT_DOC_CODES[parsed.court];
+  let docCodes: string[];
+  if (options.type === 'any') {
+    docCodes = Object.values(codes);
+  } else {
+    const single = codes[options.type as 'JUDG' | 'ORDER' | 'OPIN_AG'];
+    docCodes = single ? [single] : [];
+  }
+
+  const paddedNumber = String(parsed.number).padStart(4, '0');
+  return docCodes.map((docCode) => `6${parsed.year}${docCode}${paddedNumber}`);
+}

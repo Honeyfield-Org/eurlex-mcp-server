@@ -34,7 +34,7 @@ export const caseLawSchema = z
       .max(500)
       .optional()
       .describe(
-        'Title substring to search for among case law, e.g. "Schrems" or a party name. Matched as a contiguous phrase, case-insensitive; hyphens match any hyphen character, so a case number like "C-131/12" is found however the title spells it. Note: CJEU titles begin with a boilerplate prefix ("Judgment of the Court …"); party names appear after it.',
+        'Title/party substring (e.g. "Schrems") or CJEU case number (e.g. "C-131/12", "T-548/25", "26/62"). Standalone case numbers are resolved directly to candidate CELEX IDs (fast) with automatic fallback to title search (e.g. for a later number in a joined case). Title matches are contiguous, case-insensitive, and hyphen-insensitive; CJEU titles begin with a boilerplate prefix ("Judgment of the Court …"), so party names appear after it.',
       ),
     celex_id: z
       .string()
