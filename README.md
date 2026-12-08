@@ -291,7 +291,7 @@ With `related_celex`, `provision` narrows the results to one article, paragraph,
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `query` | string | no\* | -- | Title/party substring (3-500 chars). CJEU titles start with a `"Judgment of the Court …"` prefix, so party names appear after it. Hyphens match any hyphen character, so a case number like `"C-131/12"` is found however the title spells it |
+| `query` | string | no\* | -- | Title/party substring (3-500 chars) or CJEU case number (`"C-131/12"`, `"T-548/25"`, `"26/62"`). Standalone case numbers resolve directly to substantive ruling CELEX IDs (judgments, orders, AG opinions/views; omitting procedural notices when rulings exist) with automatic fallback to title search (e.g. for joined or pending cases). Title searches are hyphen-insensitive; CJEU titles start with a `"Judgment of the Court …"` prefix, so party names appear after it |
 | `celex_id` | string | no\* | -- | Sector-6 CELEX of a specific ruling, e.g. `"62012CJ0131"` (Google Spain) |
 | `ecli` | string | no\* | -- | European Case Law Identifier, e.g. `"ECLI:EU:C:2014:317"` |
 | `related_celex` | string | no\* | -- | CELEX of a legal act (e.g. `"32016R0679"` GDPR); returns the case law interpreting that act |

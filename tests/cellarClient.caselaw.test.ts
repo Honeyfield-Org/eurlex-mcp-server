@@ -527,3 +527,191 @@ describe('provision filter (#89)', () => {
     expect(result.results[0].provision_match?.provisions).toEqual(['A17'])
   })
 })
+
+// ===========================================================================
+// Issue #97 — resolve case-number query via CELEX VALUES before title scan
+// ===========================================================================
+describe('case-number CELEX fast-path (#97)', () => {
+  const client = new CellarClient()
+
+  function mockBindings(bindings: Record<string, { type: string; value: string }>[]) {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ results: { bindings } }),
+    })
+  }
+
+  it('CL-CN1 – buildCaseLawQuery with candidateCelexes uses typed VALUES at top, drops CONTAINS, and adds ORDER BY', () => {
+    const sparql = client.buildCaseLawQuery(
+      params({ query: 'C-131/12', type: 'any', court: 'any', date_from: '2014-01-01' }),
+      ['62012CJ0131', '62012CO0131', '62012CC0131'],
+    )
+    expect(sparql).toContain(
+      'VALUES ?celex { "62012CJ0131"^^xsd:string "62012CO0131"^^xsd:string "62012CC0131"^^xsd:string }',
+    )
+    expect(sparql).toContain('?work cdm:resource_legal_id_celex ?celex .')
+    // VALUES must sit before the resource-type / sector patterns so Virtuoso drives from it.
+    expect(sparql.indexOf('VALUES ?celex')).toBeLessThan(
+      sparql.indexOf('cdm:work_has_resource-type'),
+    )
+    // No duplicate celex triple and no title CONTAINS scan.
+    expect(sparql.match(/\?work cdm:resource_legal_id_celex \?celex \./g)).toHaveLength(1)
+    expect(sparql).not.toContain('CONTAINS(')
+    expect(sparql).toContain('ORDER BY DESC(?date)')
+    expect(sparql).toContain('FILTER(?date >= "2014-01-01"^^xsd:date)')
+  })
+
+  it('CL-CN2 – caseLawQuery resolves C-131/12 via VALUES in a single request when found', async () => {
+    mockBindings([
+      {
+        celex: { type: 'literal', value: '62012CJ0131' },
+        ecli: { type: 'literal', value: 'ECLI:EU:C:2014:317' },
+        title: { type: 'literal', value: 'Google Spain' },
+        date: { type: 'literal', value: '2014-05-13' },
+        resType: { type: 'literal', value: 'JUDG' },
+      },
+      {
+        celex: { type: 'literal', value: '62012CC0131' },
+        ecli: { type: 'literal', value: 'ECLI:EU:C:2013:424' },
+        title: { type: 'literal', value: 'Opinion of AG Jääskinen' },
+        date: { type: 'literal', value: '2013-06-25' },
+        resType: { type: 'literal', value: 'OPIN_AG' },
+      },
+    ])
+
+    const result = await client.caseLawQuery(params({ query: 'C-131/12', language: 'ENG' }))
+
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const [, options] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(options.body).toContain('VALUES ?celex {')
+    expect(options.body).toContain('"62012CJ0131"^^xsd:string')
+    expect(options.body).toContain('"62012CO0131"^^xsd:string')
+    expect(options.body).toContain('"62012CC0131"^^xsd:string')
+    expect(options.body).toContain('"62012CP0131"^^xsd:string')
+    expect(options.body).not.toContain('CONTAINS(')
+    expect(result.total).toBe(2)
+    expect(result.results.map((r) => r.celex)).toEqual(['62012CJ0131', '62012CC0131'])
+  })
+
+  it('CL-CN3 – honours type filter by narrowing candidate CELEX IDs', async () => {
+    mockBindings([
+      {
+        celex: { type: 'literal', value: '62012CJ0131' },
+        title: { type: 'literal', value: 'Google Spain' },
+        date: { type: 'literal', value: '2014-05-13' },
+        resType: { type: 'literal', value: 'JUDG' },
+      },
+    ])
+
+    await client.caseLawQuery(params({ query: 'C-131/12', type: 'JUDG' }))
+
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const [, options] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(options.body).toContain('"62012CJ0131"^^xsd:string')
+    expect(options.body).toContain('"62012CJ0131(01)"^^xsd:string')
+    expect(options.body).not.toContain('62012CO0131')
+    expect(options.body).not.toContain('62012CC0131')
+    expect(options.body).not.toContain('62012CP0131')
+    expect(options.body).toContain('resource-type/JUDG')
+  })
+
+  it('CL-CN4 – resolves pre-1989 (26/62) and General Court (T-548/25) case numbers', async () => {
+    mockBindings([
+      {
+        celex: { type: 'literal', value: '61962CJ0026' },
+        title: { type: 'literal', value: 'Van Gend en Loos' },
+        date: { type: 'literal', value: '1963-02-05' },
+        resType: { type: 'literal', value: 'JUDG' },
+      },
+    ])
+
+    await client.caseLawQuery(params({ query: '26/62', type: 'JUDG' }))
+    const [, opt1] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(opt1.body).toContain('"61962CJ0026"^^xsd:string')
+    expect(opt1.body).not.toContain('61962CO0026')
+
+    mockBindings([
+      {
+        celex: { type: 'literal', value: '62025TO0548' },
+        title: { type: 'literal', value: 'Order T-548/25' },
+        date: { type: 'literal', value: '2025-11-01' },
+        resType: { type: 'literal', value: 'ORDER' },
+      },
+    ])
+
+    await client.caseLawQuery(params({ query: 'T-548/25', type: 'ORDER' }))
+    const [, opt2] = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(opt2.body).toContain('"62025TO0548"^^xsd:string')
+    expect(opt2.body).toContain('"62025TO0548(02)"^^xsd:string')
+    expect(opt2.body).not.toContain('62025TJ0548')
+  })
+
+  it('CL-CN5 – falls back to title scan when VALUES returns no rows (e.g. second number in a joined case)', async () => {
+    // Attempt 1 (VALUES for C-594/12): empty
+    mockBindings([])
+    // Attempt 2 (title scan fallback): finds joined judgment 62012CJ0293
+    mockBindings([
+      {
+        celex: { type: 'literal', value: '62012CJ0293' },
+        ecli: { type: 'literal', value: 'ECLI:EU:C:2014:238' },
+        title: { type: 'literal', value: 'Digital Rights Ireland (C-293/12 and C-594/12)' },
+        date: { type: 'literal', value: '2014-04-08' },
+        resType: { type: 'literal', value: 'JUDG' },
+      },
+    ])
+
+    const result = await client.caseLawQuery(params({ query: 'C-594/12', language: 'ENG' }))
+
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    const [, firstOpt] = mockFetch.mock.calls[0] as [string, RequestInit]
+    const [, secondOpt] = mockFetch.mock.calls[1] as [string, RequestInit]
+    expect(firstOpt.body).toContain('VALUES ?celex')
+    expect(secondOpt.body).toContain('CONTAINS(LCASE(STR(?title)), LCASE("C-594/12"))')
+    expect(result.total).toBe(1)
+    expect(result.results[0].celex).toBe('62012CJ0293')
+  })
+
+  it('CL-CN6 – contradictory court/prefix filter short-circuits with empty result and zero requests', async () => {
+    const result = await client.caseLawQuery(
+      params({ query: 'C-131/12', court: 'GENERAL_COURT' }),
+    )
+    expect(result).toEqual({ results: [], total: 0 })
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('CL-CN7 – propagates errors from the fast-path without falling back to the title scan', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      statusText: 'Bad Request',
+    })
+
+    await expect(client.caseLawQuery(params({ query: 'C-131/12' }))).rejects.toThrow(/400/)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('CL-CN8 – skips the fast-path when another narrow anchor (related_celex / celex_id / ecli) is present', async () => {
+    for (const anchor of [
+      { related_celex: '32016R0679' },
+      { celex_id: '62018CJ0311' },
+      { ecli: 'ECLI:EU:C:2020:559' },
+    ]) {
+      mockFetch.mockReset()
+      mockBindings([])
+      await client.caseLawQuery(params({ query: 'C-311/18', ...anchor }))
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      const [, opt] = mockFetch.mock.calls[0] as [string, RequestInit]
+      expect(opt.body).not.toContain('VALUES ?celex')
+      expect(opt.body).toContain('CONTAINS(LCASE(STR(?title)), LCASE("C-311/18"))')
+    }
+  })
+
+  it('CL-CN9 – non-case-number query goes straight to the title scan in one request', async () => {
+    mockBindings([])
+    await client.caseLawQuery(params({ query: 'Schrems' }))
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const [, opt] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(opt.body).not.toContain('VALUES ?celex')
+    expect(opt.body).toContain('CONTAINS(LCASE(STR(?title)), LCASE("Schrems"))')
+  })
+})
