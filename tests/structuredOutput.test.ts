@@ -148,6 +148,7 @@ const TOOL_NAMES = [
   'eurlex_structure',
   'eurlex_summary',
   'eurlex_sparql',
+  'eurlex_guide',
 ] as const
 
 // ---------------------------------------------------------------------------
@@ -188,7 +189,7 @@ afterEach(async () => {
 })
 
 // ===========================================================================
-// outputSchema exposure — tools/list must advertise an outputSchema for all 11
+// outputSchema exposure — tools/list must advertise an outputSchema for all 12
 // ===========================================================================
 describe('outputSchema exposure (tools/list)', () => {
   it('every tool advertises an outputSchema object', async () => {
@@ -323,6 +324,7 @@ describe('structuredContent conformance', () => {
       content: 'consolidated text',
       eliUrl: 'http://data.europa.eu/eli/reg/2016/679/2016-05-04',
       consolidatedCelex: '02016R0679-20160504',
+      asOf: '2026-12-04',
     })
     const { client } = await connectedClient()
     const res = await client.callTool({ name: 'eurlex_consolidated', arguments: { celex_id: '32016R0679', format: 'plain' } })
@@ -331,11 +333,31 @@ describe('structuredContent conformance', () => {
     expect(out.consolidated_celex).toBe('02016R0679-20160504')
   })
 
+  it('eurlex_consolidated — date argument reaches the client and as_of_date is reported (#86)', async () => {
+    mock.fetchConsolidated.mockResolvedValueOnce({
+      content: 'consolidated text',
+      eliUrl: 'http://data.europa.eu/eli/dir/2015/2366',
+      consolidatedCelex: '02015L2366-20151223',
+      upcomingConsolidatedCelex: '02015L2366-20240408',
+      asOf: '2020-03-01',
+    })
+    const { client } = await connectedClient()
+    const res = await client.callTool({
+      name: 'eurlex_consolidated',
+      arguments: { celex_id: '32015L2366', format: 'plain', date: '2020-03-01' },
+    })
+    const out = consolidatedOutputSchema.parse(res.structuredContent)
+    expect(mock.fetchConsolidated).toHaveBeenCalledWith('dir', 2015, 2366, 'ENG', '2020-03-01')
+    expect(out.as_of_date).toBe('2020-03-01')
+    expect(out.upcoming_consolidation_date).toBe('2024-04-08')
+  })
+
   it('eurlex_consolidated — edge: no date suffix → consolidation_date null', async () => {
     mock.fetchConsolidated.mockResolvedValueOnce({
       content: 'consolidated text',
       eliUrl: 'http://data.europa.eu/eli/reg/2016/679',
       consolidatedCelex: '02016R0679',
+      asOf: '2026-12-04',
     })
     const { client } = await connectedClient()
     const res = await client.callTool({ name: 'eurlex_consolidated', arguments: { celex_id: '32016R0679', format: 'plain' } })

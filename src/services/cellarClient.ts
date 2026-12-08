@@ -15,6 +15,8 @@ import {
   CONSOLIDATED_CELEX_CACHE_MAX_ENTRIES,
   CONSOLIDATED_VERSIONS_LIMIT,
   CONSOLIDATION_TIME_ZONE,
+  CASE_LAW_PROVISION_ROW_LIMIT,
+  CASE_LAW_PROVISION_WORK_LIMIT,
   METADATA_CACHE_TTL_MS,
   METADATA_CACHE_MAX_ENTRIES,
 } from '../constants.js';
@@ -30,6 +32,7 @@ import type {
   CaseLawQueryParams,
   CaseLawEntry,
   CaseLawResult,
+  ProvisionMatch,
   TranspositionQueryParams,
   TranspositionEntry,
   TranspositionResult,
@@ -39,7 +42,12 @@ import { sortDedupSlice } from '../utils.js';
 
 import { parseNoticeEffectDates } from './cellarNotice.js';
 import { selectEntryIntoForce } from './effectDates.js';
-import { normalizeEliToCanonicalUri, normalizeOjRefToResourceUri } from './identifiers.js';
+import {
+  isEliVersionDate,
+  normalizeEliToCanonicalUri,
+  normalizeOjRefToResourceUri,
+} from './identifiers.js';
+import { parseCitingParagraphs, parseProvision, provisionRegex } from './provision.js';
 import { TtlCache } from './ttlCache.js';
 
 /**
@@ -122,9 +130,21 @@ interface CaseLawSparqlResponse {
       title: SparqlBindingValue;
       date?: SparqlBindingValue;
       resType: SparqlBindingValue;
+      /**
+       * Provision filter only: the ruling's matches, `;`-separated, each
+       * "how|code|paragraphs" — e.g. "cites|A17P1|N 1 26;interprets|A17P1|".
+       */
+      hits?: SparqlBindingValue;
     }[];
   };
 }
+
+/** Rank of a provision-match relevance level; lower sorts first. */
+const PROVISION_RELEVANCE_RANK: Record<ProvisionMatch['relevance'], number> = {
+  subject: 0,
+  discussed: 1,
+  mentioned: 2,
+};
 
 /** Shape of the transposition (NIM) SPARQL JSON results */
 interface TranspositionSparqlResponse {
@@ -1028,8 +1048,46 @@ export class CellarClient {
       whereLines.push('    OPTIONAL { ?work cdm:case-law_ecli ?ecli . }');
     }
 
-    // Case law interpreting a given legal act.
-    if (params.related_celex) {
+    // Case law tied to one provision of the act (#89). Replaces the plain
+    // interprets-relation below: the provision sits in owl:Axiom annotations on
+    // both the interprets and the cites relation, so both are matched and each
+    // row says which. Anchored on the act's CELEX literal, the REGEX only scans
+    // that act's annotations — never all literals. The regex is built from
+    // parsed digits/letters only. The anchor is a subquery with its own LIMIT,
+    // which Virtuoso cannot inline, so it is evaluated first. Inline (and as a
+    // subquery without LIMIT) a constant resource-type (type=JUDG) became the
+    // driving pattern and timed out (live 2026-12-04, GDPR Art. 17(1), recital
+    // 39); with the inner LIMIT the same query answers in seconds. It groups per
+    // ruling and keeps only sector 6, so its LIMIT counts rulings, not
+    // annotation rows (EU trade mark regulation Art. 8: 3919 rows, 2192 works —
+    // a row cap silently dropped rulings; fixed after review).
+    const provision = params.provision ? parseProvision(params.provision) : null;
+    if (params.provision && !provision) {
+      throw new Error(`Unrecognised provision "${params.provision}".`);
+    }
+    if (provision && !params.related_celex) {
+      throw new Error('provision requires related_celex (the act the provision belongs to).');
+    }
+    if (provision && params.related_celex) {
+      whereLines.unshift(
+        '    {',
+        '      SELECT ?work (GROUP_CONCAT(DISTINCT ?hit; separator=";") AS ?hits) WHERE {',
+        '        VALUES (?rel ?ann ?how) {',
+        '          (cdm:case-law_interpretes_resource_legal annot:reference_to_modified_location "interprets")',
+        '          (cdm:work_cites_work annot:fragment_cited_target "cites")',
+        '        }',
+        `        ?act cdm:resource_legal_id_celex "${escapeSparqlString(params.related_celex)}"^^xsd:string .`,
+        '        ?ax owl:annotatedTarget ?act ; owl:annotatedProperty ?rel ; owl:annotatedSource ?work ; ?ann ?prov .',
+        `        FILTER(REGEX(STR(?prov), "${escapeSparqlString(provisionRegex(provision))}"))`,
+        '        ?work cdm:resource_legal_id_sector ?anchorSector .',
+        '        FILTER(STR(?anchorSector) = "6")',
+        '        OPTIONAL { ?ax annot:fragment_citing_source ?paras . }',
+        '        BIND(CONCAT(?how, "|", STR(?prov), "|", COALESCE(STR(?paras), "")) AS ?hit)',
+        `      } GROUP BY ?work LIMIT ${CASE_LAW_PROVISION_WORK_LIMIT}`,
+        '    }',
+      );
+    } else if (params.related_celex) {
+      // Case law interpreting a given legal act.
       whereLines.push(
         '    ?act cdm:resource_legal_id_celex ?actCelex .',
         `    FILTER(STR(?actCelex) = "${escapeSparqlString(params.related_celex)}")`,
@@ -1077,6 +1135,21 @@ export class CellarClient {
     const hasNarrowAnchor = Boolean(params.celex_id || params.ecli || params.related_celex);
     const oversampledLimit = Math.min(params.limit * 3, 150);
 
+    if (provision) {
+      // All rows, no ORDER BY: caseLawQuery aggregates per ruling and ranks.
+      return [
+        'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+        'PREFIX annot: <http://publications.europa.eu/ontology/annotation#>',
+        'PREFIX owl: <http://www.w3.org/2002/07/owl#>',
+        'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
+        '',
+        'SELECT DISTINCT ?work ?celex ?ecli ?title ?date ?resType ?hits WHERE {',
+        ...whereLines,
+        '}',
+        `LIMIT ${CASE_LAW_PROVISION_ROW_LIMIT}`,
+      ].join('\n');
+    }
+
     const lines = [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
       'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
@@ -1114,6 +1187,20 @@ export class CellarClient {
       type: b.resType.value,
       eurlex_url: `${EURLEX_BASE}/${httpLang}/TXT/?uri=CELEX:${b.celex.value}`,
     }));
+
+    if (params.provision) {
+      const ranked = rankProvisionMatches(entries, data.results.bindings);
+      const results = ranked.slice(0, params.limit);
+      return {
+        results,
+        total: results.length,
+        total_matched: ranked.length,
+        // Either cap reached: the match list may be incomplete.
+        truncated:
+          ranked.length >= CASE_LAW_PROVISION_WORK_LIMIT ||
+          data.results.bindings.length >= CASE_LAW_PROVISION_ROW_LIMIT,
+      };
+    }
 
     const limited = sortDedupSlice(entries, params.limit);
     return { results: limited, total: limited.length };
@@ -1574,6 +1661,15 @@ export class CellarClient {
 
     const bindings = data.results.bindings;
     if (bindings.length === 0) {
+      const lastSegment = canonical.slice(canonical.lastIndexOf('/') + 1);
+      if (isEliVersionDate(lastSegment)) {
+        throw new Error(
+          `Could not resolve ELI "${eli}" (${canonical}) to a CELEX ID: no consolidated version has this ELI ` +
+            `(wrong act, or no consolidation of it dated exactly ${lastSegment}). ` +
+            'A dated ELI resolves only on the exact date of a consolidated version. For the version that applied on a given date, ' +
+            'call eurlex_consolidated with date set to that date; its consolidated_celex works as celex_id in eurlex_fetch and eurlex_structure.',
+        );
+      }
       throw new Error(
         `Could not resolve ELI "${eli}" (${canonical}) to a CELEX ID: no matching EU act found. ` +
           'Examples: "reg/2016/679" (GDPR), "dir/2022/2555" (NIS2).',
@@ -1686,34 +1782,52 @@ export class CellarClient {
   }
 
   /**
-   * Splits an act's consolidations into the one that applies today and the
-   * next one dated after today (issue #85).
+   * Splits an act's consolidations into the one that applies on the as-of
+   * date and the next one dated after it (issues #85, #86).
    *
-   * - `current`: the newest consolidation dated today or earlier ("today" in
-   *   Brussels, see CONSOLIDATION_TIME_ZONE). An undated bare CELEX counts as
-   *   current. `null` when there is none, e.g. every consolidation is dated in
-   *   the future.
-   * - `upcoming`: the earliest consolidation dated after today, or `null`.
+   * The date of a consolidated version is the date from which the latest
+   * amendment it includes applies (EUR-Lex "start date"), so the newest
+   * version dated on or before a day is the one that applied on that day.
+   *
+   * - `asOf`: the date used, "YYYY-MM-DD" — the `asOfDate` argument, or today
+   *   in Brussels (see CONSOLIDATION_TIME_ZONE) when it is omitted.
+   * - `current`: the newest consolidation dated on or before `asOf`, or `null`
+   *   when there is none (every consolidation is dated later). Without an
+   *   `asOfDate` an undated bare CELEX counts as current; with one it is never
+   *   picked, because its date is unknown.
+   * - `upcoming`: the earliest consolidation dated after `asOf`, or `null`.
+   *
+   * Every as-of date is served from the same cached version list.
    */
   async findConsolidatedVersions(
     docType: string,
     year: number,
     number: number,
-  ): Promise<{ current: string | null; upcoming: string | null }> {
+    asOfDate?: string,
+  ): Promise<{ current: string | null; upcoming: string | null; asOf: string }> {
     const all = await this.listConsolidatedCelexes(docType, year, number);
-    const today = consolidationDateStamp(this.now());
+    const asOfStamp =
+      asOfDate !== undefined ? asOfDate.replace(/-/g, '') : consolidationDateStamp(this.now());
+    const asOf = stampToIsoDate(asOfStamp);
 
     let upcoming: string | null = null;
     for (const celex of all) {
       const stamp = consolidatedCelexStamp(celex);
-      if (stamp !== null && stamp > today) {
-        // Newest-first order: the last future one seen is the earliest.
+      if (stamp === null) {
+        // Undated bare CELEX: sorts last, so it is only reached when no dated
+        // version qualifies. Its date is unknown, so it cannot answer an
+        // explicit as-of date.
+        if (asOfDate !== undefined) continue;
+        return { current: celex, upcoming, asOf };
+      }
+      if (stamp > asOfStamp) {
+        // Newest-first order: the last later one seen is the earliest.
         upcoming = celex;
         continue;
       }
-      return { current: celex, upcoming };
+      return { current: celex, upcoming, asOf };
     }
-    return { current: null, upcoming };
+    return { current: null, upcoming, asOf };
   }
 
   /**
@@ -1729,9 +1843,11 @@ export class CellarClient {
   }
 
   /**
-   * Fetches the consolidated (currently applicable) version of an EU legal act.
-   * Step 1: Find the consolidated CELEX ID dated today or earlier via SPARQL;
-   *         the earliest future-dated one (if any) is returned alongside.
+   * Fetches the consolidated version of an EU legal act that applies on
+   * `asOfDate` ("YYYY-MM-DD"), or today when it is omitted.
+   * Step 1: Find the consolidated CELEX ID dated on or before that date via
+   *         SPARQL (cached list); the earliest later one (if any) is returned
+   *         alongside.
    * Step 2: Fetch document from Cellar REST (same endpoint as fetchDocument).
    */
   async fetchConsolidated(
@@ -1739,20 +1855,42 @@ export class CellarClient {
     year: number,
     number: number,
     language: string,
+    asOfDate?: string,
   ): Promise<{
     content: string;
     eliUrl: string;
     consolidatedCelex: string;
     upcomingConsolidatedCelex: string | null;
+    asOf: string;
   }> {
-    // Step 1: Find the consolidated CELEX ID that applies today
-    const { current: consolidatedCelex, upcoming: upcomingConsolidatedCelex } =
-      await this.findConsolidatedVersions(docType, year, number);
+    // Step 1: Find the consolidated CELEX ID that applies on the as-of date
+    const {
+      current: consolidatedCelex,
+      upcoming: upcomingConsolidatedCelex,
+      asOf,
+    } = await this.findConsolidatedVersions(docType, year, number, asOfDate);
 
     if (!consolidatedCelex) {
       const upcomingStamp = upcomingConsolidatedCelex
         ? consolidatedCelexStamp(upcomingConsolidatedCelex)
         : null;
+      if (upcomingConsolidatedCelex && upcomingStamp && asOfDate !== undefined) {
+        throw new Error(
+          `No consolidated version of ${docType}/${year}/${number} is dated on or before ${asOf}: the earliest consolidation (${upcomingConsolidatedCelex}) is dated ${stampToIsoDate(upcomingStamp)}. ` +
+            'EUR-Lex may not hold consolidations for earlier periods. Use eurlex_fetch with the CELEX ID for the original OJ version.',
+        );
+      }
+      if (asOfDate !== undefined) {
+        const undated = (await this.listConsolidatedCelexes(docType, year, number)).find(
+          (celex) => consolidatedCelexStamp(celex) === null,
+        );
+        if (undated) {
+          throw new Error(
+            `The only consolidated version of ${docType}/${year}/${number} (${undated}) is undated, so it cannot be matched to ${asOf}. ` +
+              'Call eurlex_consolidated without date to read it, or eurlex_fetch with the CELEX ID for the original OJ version.',
+          );
+        }
+      }
       if (upcomingConsolidatedCelex && upcomingStamp) {
         throw new Error(
           `No consolidated version of ${docType}/${year}/${number} applies yet: the earliest consolidation (${upcomingConsolidatedCelex}) is dated ${stampToIsoDate(upcomingStamp)}, which is in the future. ` +
@@ -1773,8 +1911,14 @@ export class CellarClient {
       notAcceptableError: `Consolidated document ${consolidatedCelex} is not available in XHTML format. Older documents may only exist as PDF on EUR-Lex.`,
     });
 
-    const eliUrl = `http://data.europa.eu/eli/${docType}/${year}/${number}`;
-    return { content, eliUrl, consolidatedCelex, upcomingConsolidatedCelex };
+    // Each consolidated version has its own ELI: the act's ELI plus the
+    // version date (probed 2026-12-04: ".../dir/2015/2366/2025-01-17" and
+    // ".../reg/2016/679/2016-05-04" resolve to their consolidated CELEX). An
+    // undated bare CELEX keeps the act's ELI.
+    const actEli = `http://data.europa.eu/eli/${docType}/${year}/${number}`;
+    const versionStamp = consolidatedCelexStamp(consolidatedCelex);
+    const eliUrl = versionStamp ? `${actEli}/${stampToIsoDate(versionStamp)}` : actEli;
+    return { content, eliUrl, consolidatedCelex, upcomingConsolidatedCelex, asOf };
   }
 }
 
@@ -1785,3 +1929,75 @@ export class CellarClient {
  * CellarClient()` per call would make the caching above pointless.
  */
 export const sharedCellarClient = new CellarClient();
+
+/**
+ * Aggregates provision-filter rows (one per ruling x resource type x title, each
+ * carrying the ruling's `hits`) into one entry per ruling and ranks them (#89). Relevance: "subject" when the
+ * ruling is tagged as interpreting the provision or cites it in paragraph 1 —
+ * where the Court states what the case concerns ("This request ... concerns the
+ * interpretation of ..."); "discussed" when cited in two or more paragraphs;
+ * else "mentioned". The paragraph-1 signal is a heuristic, spot-checked live on
+ * 2026-12-04 (C-200/23 cites GDPR Art. 17 in para. 1 without an interprets tag;
+ * C-416/23 cites it once, in para. 45, and is about Art. 57). Sorted by
+ * relevance, then number of citing paragraphs, then date (newest first).
+ * `entries` and `bindings` are index-aligned.
+ */
+function rankProvisionMatches(
+  entries: CaseLawEntry[],
+  bindings: CaseLawSparqlResponse['results']['bindings'],
+): CaseLawEntry[] {
+  const byCelex = new Map<
+    string,
+    { entry: CaseLawEntry; relations: Set<string>; provisions: Set<string>; paras: Set<number> }
+  >();
+
+  entries.forEach((entry, i) => {
+    const b = bindings[i];
+    let agg = byCelex.get(entry.celex);
+    if (!agg) {
+      agg = { entry, relations: new Set(), provisions: new Set(), paras: new Set() };
+      byCelex.set(entry.celex, agg);
+    }
+    for (const hit of (b.hits?.value ?? '').split(';')) {
+      const [how, prov, paras] = hit.split('|');
+      if (!how || !prov) continue;
+      agg.relations.add(how);
+      agg.provisions.add(prov);
+      for (const n of parseCitingParagraphs(paras ?? '')) agg.paras.add(n);
+    }
+  });
+
+  const ranked: (CaseLawEntry & { provision_match: ProvisionMatch })[] = [...byCelex.values()].map(
+    ({ entry, relations, provisions, paras }) => {
+      const citing = [...paras].sort((a, b) => a - b);
+      const relevance: ProvisionMatch['relevance'] =
+        relations.has('interprets') || paras.has(1)
+          ? 'subject'
+          : citing.length >= 2
+            ? 'discussed'
+            : 'mentioned';
+      return {
+        ...entry,
+        provision_match: {
+          relevance,
+          relations: (['interprets', 'cites'] as const).filter((r) => relations.has(r)),
+          provisions: [...provisions].sort(),
+          citing_paragraphs: citing,
+        },
+      };
+    },
+  );
+
+  return ranked.sort((a, b) => {
+    const ma = a.provision_match;
+    const mb = b.provision_match;
+    const byRank = PROVISION_RELEVANCE_RANK[ma.relevance] - PROVISION_RELEVANCE_RANK[mb.relevance];
+    if (byRank !== 0) return byRank;
+    const byParas = mb.citing_paragraphs.length - ma.citing_paragraphs.length;
+    if (byParas !== 0) return byParas;
+    if (a.date === b.date) return 0;
+    if (a.date === '') return 1;
+    if (b.date === '') return -1;
+    return a.date < b.date ? 1 : -1;
+  });
+}

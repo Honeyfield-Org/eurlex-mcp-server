@@ -27,7 +27,8 @@ Ask your AI assistant questions like:
 
 ## Features
 
-- **11 specialized tools** for searching, fetching, and analyzing EU legal documents (see [Tool Reference](#tool-reference))
+- **12 specialized tools** for searching, fetching, and analyzing EU legal documents (see [Tool Reference](#tool-reference))
+- **Built-in research guidance** -- the server sends short usage instructions (which tool for which question, how CELEX numbers are built) to the client on connect, and the `eurlex_guide` tool returns the full guide, including the CDM cheat sheet for `eurlex_sparql`
 - **EuroVoc thesaurus search** -- find documents by EU taxonomy concepts, with automatic label fallback across all 24 languages
 - **CJEU case law** -- find judgments, orders, and Advocate General opinions by ECLI, CELEX, party/title, or the act they interpret
 - **National transposition measures (NIM)** -- list how member states transposed a given directive into national law
@@ -174,7 +175,7 @@ deployment should set `MCP_ALLOWED_HOSTS` to its public hostname(s).
 
 ## Tool Reference
 
-The server exposes **11 read-only tools**. Every tool returns both a JSON text block and a machine-readable `structuredContent` payload validated against a published `outputSchema`, so MCP clients can consume either representation. Tools that return titles or document text accept a `language` parameter taking any of the 24 official EU languages as a Cellar 3-letter code (default `ENG`, or whatever `EURLEX_DEFAULT_LANGUAGE` is set to): `BUL`, `SPA`, `CES`, `DAN`, `DEU`, `EST`, `ELL`, `ENG`, `FRA`, `GLE`, `HRV`, `ITA`, `LAV`, `LIT`, `HUN`, `MLT`, `NLD`, `POL`, `POR`, `RON`, `SLK`, `SLV`, `FIN`, `SWE`.
+The server exposes **12 read-only tools**. Every tool returns a text block and a machine-readable `structuredContent` payload validated against a published `outputSchema`, so MCP clients can consume either representation. The text block is JSON, except for `eurlex_guide`, whose text block is the guide's Markdown. Tools that return titles or document text accept a `language` parameter taking any of the 24 official EU languages as a Cellar 3-letter code (default `ENG`, or whatever `EURLEX_DEFAULT_LANGUAGE` is set to): `BUL`, `SPA`, `CES`, `DAN`, `DEU`, `EST`, `ELL`, `ENG`, `FRA`, `GLE`, `HRV`, `ITA`, `LAV`, `LIT`, `HUN`, `MLT`, `NLD`, `POL`, `POR`, `RON`, `SLK`, `SLV`, `FIN`, `SWE`.
 
 | Tool | Purpose |
 |------|---------|
@@ -183,12 +184,13 @@ The server exposes **11 read-only tools**. Every tool returns both a JSON text b
 | `eurlex_metadata` | Structured metadata for an act |
 | `eurlex_citations` | Citation graph (cites / cited-by / amends / …) |
 | `eurlex_by_eurovoc` | Thematic search by EuroVoc concept |
-| `eurlex_consolidated` | Consolidated text that applies today |
+| `eurlex_consolidated` | Consolidated text that applies today, or on a given date |
 | `eurlex_case_law` | CJEU judgments, orders, and AG opinions |
 | `eurlex_transposition` | National transposition measures for a directive |
 | `eurlex_structure` | Document outline with plain-text offsets |
 | `eurlex_summary` | Plain-language LEGISSUM summary |
 | `eurlex_sparql` | Raw read-only SPARQL escape hatch |
+| `eurlex_guide` | Research guide incl. the CDM cheat sheet for `eurlex_sparql` |
 
 ### eurlex_search
 
@@ -209,8 +211,8 @@ Retrieve the full text of a document, identified by **exactly one** of `celex_id
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `celex_id` | string | no\* | -- | CELEX identifier, e.g. `"32024R1689"` for the AI Act |
-| `eli` | string | no\* | -- | European Legislation Identifier, short (`reg/2016/679`) or full (`http://data.europa.eu/eli/reg/2016/679/oj`); resolved to a CELEX via Cellar |
+| `celex_id` | string | no\* | -- | CELEX identifier, e.g. `"32024R1689"` for the AI Act, or a consolidated CELEX such as `"02016R0679-20160504"` (the `consolidated_celex` from `eurlex_consolidated`) |
+| `eli` | string | no\* | -- | European Legislation Identifier, short (`reg/2016/679`) or full (`http://data.europa.eu/eli/reg/2016/679/oj`); resolved to a CELEX via Cellar. A dated ELI (`http://data.europa.eu/eli/dir/2015/2366/2025-01-17`) names a consolidated version and resolves only on an exact consolidation date |
 | `oj_ref` | string | no\* | -- | Post-2023 Official Journal reference, e.g. `"OJ:L_202401689"` (AI Act); resolved to a CELEX via Cellar |
 | `language` | string | no | `"ENG"` | Language: any of the 24 official EU languages (Cellar 3-letter code, e.g. `DEU`, `ENG`, `FRA`, `POL`, `SPA`) |
 | `format` | string | no | `"xhtml"` | Output format: `xhtml` (structured) or `plain` (tags stripped, whitespace collapsed, entities decoded) |
@@ -265,7 +267,7 @@ Find documents by EuroVoc thesaurus concept (label or URI).
 
 ### eurlex_consolidated
 
-Retrieve the consolidated version of a regulation, directive, or decision that applies today: the newest consolidation dated today or earlier. EUR-Lex also publishes consolidations dated in the future (amendments that do not apply yet); these are never returned as the current text, and the date of the next one is reported in `upcoming_consolidation_date` (`null` if there is none). If every consolidation is dated in the future, the tool returns an error pointing to `eurlex_fetch` for the original OJ text. Identify the act with **either** `celex_id` **or** `doc_type` + `year` + `number` -- provide exactly one of the two forms. Like `eurlex_fetch`, the content is paginated via `offset`/`max_chars`/`next_offset`. The response also includes `consolidated_celex` (e.g. `"02016R0679-20160504"`) and `consolidation_date` (`"2016-05-04"`, parsed from that CELEX's date suffix; `null` if the resolved CELEX has none).
+Retrieve the consolidated version of a regulation, directive, or decision that applies today: the newest consolidation dated today or earlier. With `date` (`YYYY-MM-DD`), it returns the version that applied on that day instead, e.g. at the date of a judgment. EUR-Lex dates a consolidated version from the day the latest amendment it includes applies, so the newest consolidation EUR-Lex holds dated on or before `date` is the one that applied. EUR-Lex does not consolidate every change: where exactness matters, compare `consolidation_date` with the amending acts (`eurlex_citations`). `as_of_date` echoes the date used. EUR-Lex also publishes consolidations dated in the future (amendments that do not apply yet); these are never returned as today's text (a future `date` can select them), and the date of the next one after `as_of_date` is reported in `upcoming_consolidation_date` (`null` if there is none). If no consolidation is dated on or before the as-of date, the tool returns an error pointing to `eurlex_fetch` for the original OJ text. The consolidation date does not say whether the act itself already applied on that day: the consolidated GDPR is dated 2016-05-04, the GDPR applies from 2018-05-25. Consolidated texts are documentation only and have no legal effect. To outline the text or jump to an article, pass `consolidated_celex` to `eurlex_structure` and `eurlex_fetch`. Identify the act with **either** `celex_id` **or** `doc_type` + `year` + `number` -- provide exactly one of the two forms. Like `eurlex_fetch`, the content is paginated via `offset`/`max_chars`/`next_offset`. The response also includes `eli_url` (the version's dated ELI, e.g. `http://data.europa.eu/eli/reg/2016/679/2016-05-04`), `consolidated_celex` (e.g. `"02016R0679-20160504"`) and `consolidation_date` (`"2016-05-04"`, parsed from that CELEX's date suffix; `null` if the resolved CELEX has none).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -273,6 +275,7 @@ Retrieve the consolidated version of a regulation, directive, or decision that a
 | `doc_type` | string | no* | -- | Document type: `reg` (regulation), `dir` (directive), `dec` (decision). Alternative to `celex_id`; provide together with `year` and `number` |
 | `year` | number | no* | -- | Year of the act (1950-2100), e.g. `2024`. Required together with `doc_type` and `number` when `celex_id` is not used |
 | `number` | number | no* | -- | Document number, e.g. `1689`. Required together with `doc_type` and `year` when `celex_id` is not used |
+| `date` | string | no | today | As-of date `YYYY-MM-DD`: the version that applied on that day (newest consolidation dated on or before it) |
 | `language` | string | no | `"ENG"` | Language: any of the 24 official EU languages (Cellar 3-letter code, e.g. `DEU`, `ENG`, `FRA`, `POL`, `SPA`) |
 | `format` | string | no | `"xhtml"` | Output format: `xhtml` or `plain` |
 | `max_chars` | number | no | `20000` | Max characters returned per call (1000-50000) |
@@ -282,7 +285,9 @@ Retrieve the consolidated version of a regulation, directive, or decision that a
 
 ### eurlex_case_law
 
-Search Court of Justice of the EU case law -- judgments, orders, and Advocate General opinions of the Court of Justice and the General Court. Provide **at least one** of `query`, `celex_id`, `ecli`, or `related_celex` (they may be combined). Each result gives `celex`, `ecli`, `title`, `date`, `type`, and `eurlex_url`. Use this for case law; `eurlex_search` covers only legislation.
+Search Court of Justice of the EU case law -- judgments, orders, and Advocate General opinions of the Court of Justice and the General Court. Provide **at least one** of `query`, `celex_id`, `ecli`, or `related_celex` (they may be combined). Each result gives `celex`, `ecli`, `title`, `date`, `type`, and `eurlex_url`. For case law prefer this tool over `eurlex_search`: it understands ECLIs and act-to-case-law relations.
+
+With `related_celex`, `provision` narrows the results to one article, paragraph, point or recital of that act, e.g. all rulings on Art. 17 GDPR. It reads Cellar's provision tags on both the "interprets" and the "cites" link, so it also finds rulings that only cite the provision. Each hit then carries `provision_match`: `relevance` (`subject` = tagged as interpreting the provision or citing it in paragraph 1, where the Court states what the case concerns; `discussed` = cited in two or more paragraphs; `mentioned` = one paragraph), `relations`, the matched Cellar `provisions` codes (e.g. `A17P1LD` = Art. 17(1)(d)), and the ruling's `citing_paragraphs` (usable with `eurlex_structure`'s `Paragraph N` offsets). Results are sorted by relevance, then number of citing paragraphs, then date; `total_matched` counts all matching rulings before `limit`, and `truncated` flags a hit row cap. Codes from `provisions` can be passed back as `provision`. The tags are incomplete: rulings from about the last six months carry none yet, some are tagged at article level only, and Treaty/Charter articles carry none -- query without `provision` for completeness.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -290,6 +295,7 @@ Search Court of Justice of the EU case law -- judgments, orders, and Advocate Ge
 | `celex_id` | string | no\* | -- | Sector-6 CELEX of a specific ruling, e.g. `"62012CJ0131"` (Google Spain) |
 | `ecli` | string | no\* | -- | European Case Law Identifier, e.g. `"ECLI:EU:C:2014:317"` |
 | `related_celex` | string | no\* | -- | CELEX of a legal act (e.g. `"32016R0679"` GDPR); returns the case law interpreting that act |
+| `provision` | string | no | -- | Only with `related_celex`: one provision of that act, e.g. `"17"`, `"17(1)"`, `"17(1)(b)"`, `"7(f)"`, `"3a"`, `"recital 39"`, or a Cellar code such as `"A17P1LB"`. Matches it and everything below it (Art. 17 includes 17(1)(b), not 170 or 17a). Dotted numbering (`"17.1"`) is rejected |
 | `court` | string | no | `"any"` | `COURT_JUSTICE`, `GENERAL_COURT`, or `any` |
 | `type` | string | no | `"any"` | `JUDG`, `ORDER`, `OPIN_AG`, or `any` |
 | `language` | string | no | `"ENG"` | Language of the title: any of the 24 official EU languages (Cellar 3-letter code) |
@@ -312,12 +318,12 @@ List the national implementing measures (NIMs) EU member states enacted to trans
 
 ### eurlex_structure
 
-Return the outline (table of contents) of an act -- its chapters, sections, articles, and annexes -- each with a character `offset` into the document's **plain** text. Use it as a map for targeted reading: read an article's `offset`, then call `eurlex_fetch(celex_id, format:"plain", offset, max_chars)` to jump straight to that article. Pass the **same** `language` to the follow-up fetch and keep `format:"plain"` -- offsets are language- and plain-text-specific. Heading recognition covers English, German, and French. For case-law documents (CELEX sector 6, e.g. CJEU judgments) the outline additionally lists each numbered judgment paragraph as `"Paragraph N"` (level 4); numbered-paragraph detection is language-independent (it keys on the paragraph number, not heading words), so you can get the offset of e.g. paragraph 72 of a judgment and jump `eurlex_fetch` straight to it. Each outline entry has `level` (1=part/title/annex, 2=chapter, 3=section, 4=article/paragraph), `label` (e.g. `"Article 5"`, `"Paragraph 72"`), `title`, and `offset`; `total_headings` is the full count and the list is capped at 300 for very large acts (`truncated=true`).
+Return the outline (table of contents) of an act -- its chapters, sections, articles, and annexes -- each with a character `offset` into the document's **plain** text. Use it as a map for targeted reading: read an article's `offset`, then call `eurlex_fetch(celex_id, format:"plain", offset, max_chars)` to jump straight to that article. Pass the **same** `language` to the follow-up fetch and keep `format:"plain"` -- offsets are language- and plain-text-specific. They are also specific to the text of that CELEX: offsets from the original act (`"32016R0679"`) do **not** fit the consolidated text, which differs (it usually omits the recitals and merges in amendments). To outline the consolidated text, pass its consolidated CELEX (`"02016R0679-20160504"`, the `consolidated_celex` from `eurlex_consolidated`); those offsets fit `eurlex_fetch` with that CELEX and `eurlex_consolidated` for the same version. Heading recognition covers English, German, and French. For case-law documents (CELEX sector 6, e.g. CJEU judgments) the outline additionally lists each numbered judgment paragraph as `"Paragraph N"` (level 4); numbered-paragraph detection is language-independent (it keys on the paragraph number, not heading words), so you can get the offset of e.g. paragraph 72 of a judgment and jump `eurlex_fetch` straight to it. Each outline entry has `level` (1=part/title/annex, 2=chapter, 3=section, 4=article/paragraph), `label` (e.g. `"Article 5"`, `"Paragraph 72"`), `title`, and `offset`; `total_headings` is the full count and the list is capped at 300 for very large acts (`truncated=true`).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `celex_id` | string | no\* | -- | CELEX identifier, e.g. `"32024R1689"` |
-| `eli` | string | no\* | -- | European Legislation Identifier, short or full form; resolved to a CELEX via Cellar |
+| `celex_id` | string | no\* | -- | CELEX identifier, e.g. `"32024R1689"`, or a consolidated CELEX such as `"02016R0679-20160504"` |
+| `eli` | string | no\* | -- | European Legislation Identifier, short or full form (a dated ELI names a consolidated version); resolved to a CELEX via Cellar |
 | `oj_ref` | string | no\* | -- | Post-2023 Official Journal reference, e.g. `"OJ:L_202401689"`; resolved to a CELEX via Cellar |
 | `language` | string | no | `"ENG"` | Language of the document to outline (Cellar 3-letter code); heading labels and offsets are language-specific |
 
@@ -336,11 +342,17 @@ Return the EU's own plain-language "summary of legislation" (LEGISSUM) for an ac
 
 ### eurlex_sparql
 
-Expert escape hatch: run a raw, read-only SPARQL query directly against the Cellar endpoint for questions the other tools cannot express. Requires knowledge of the CDM ontology -- see the `eurlex_guide` prompt for a property cheat sheet. **Read-only:** only `SELECT` and `ASK` are accepted; SPARQL Update and federated `SERVICE` clauses are rejected. A `SELECT` with no top-level `LIMIT` gets `LIMIT 50` appended; a top-level `LIMIT` above 100 is rejected. The response carries `vars`/`bindings` (SELECT) or `boolean` (ASK) plus `row_count`, `returned_rows`, and a `truncated` flag (bindings are dropped whole to stay within a ~40,000-char budget).
+Expert escape hatch: run a raw, read-only SPARQL query directly against the Cellar endpoint for questions the other tools cannot express. Requires knowledge of the CDM ontology -- call the `eurlex_guide` tool (or use the `eurlex_guide` prompt) for a property cheat sheet. **Read-only:** only `SELECT` and `ASK` are accepted; SPARQL Update and federated `SERVICE` clauses are rejected. A `SELECT` with no top-level `LIMIT` gets `LIMIT 50` appended; a top-level `LIMIT` above 100 is rejected. The response carries `vars`/`bindings` (SELECT) or `boolean` (ASK) plus `row_count`, `returned_rows`, and a `truncated` flag (bindings are dropped whole to stay within a ~40,000-char budget).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `query` | string | yes | -- | A raw SPARQL 1.1 `SELECT`/`ASK` query (10-5000 chars) against the Cellar endpoint |
+
+### eurlex_guide
+
+Returns the EUR-Lex research guide as Markdown: how CELEX numbers are built (legislation and case law), the CDM ontology cheat sheet needed to write `eurlex_sparql` queries, the search strategy, language codes, and limitations. It is the `eurlex_guide` prompt without its per-tool overview, which repeats the tool descriptions; the tool exists because MCP prompts are picked by the user, so a model cannot fetch a prompt by itself. No parameters, no network call. `structuredContent` is `{ guide }`.
+
+In addition, the server sends a short version (tool routing and CELEX numbering, under 2,048 characters) as MCP server `instructions` in its `initialize` response, which clients pass to the model automatically.
 
 ## CELEX Number Schema
 
@@ -351,9 +363,9 @@ CELEX identifiers uniquely identify EU legal documents. The format is:
 ```
 
 - **Sector** (1 digit): `3` = legislation, `6` = case law, `7` = national transposition measures (the sectors these tools cover)
-- **Year** (4 digits): year of the document
-- **Type** (1-2 letters): `R` = regulation, `L` = directive, `D` = decision, `J` = judgment, etc.
-- **Number**: sequential number
+- **Year** (4 digits): year of the document (case law: year of the case number, e.g. Google Spain, decided 2014, is C-131/12 → `62012CJ0131`)
+- **Type** (1-2 letters): `R` = regulation, `L` = directive, `D` = decision; for case law a court + document code: `CJ` / `TJ` judgment, `CO` / `TO` order, `CC` Advocate General opinion (`C` = Court of Justice, `T` = General Court)
+- **Number**: sequential number (for case law: the case number, padded to 4 digits, e.g. C-131/12 → `62012CJ0131`, T-548/25 → `62025TO0548`)
 
 Examples:
 

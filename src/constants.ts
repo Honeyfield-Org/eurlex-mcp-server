@@ -43,6 +43,13 @@ export const MAX_RETRIES = RETRY_DELAYS_MS.length;
 // {4,30} — supports parenthesized corrigenda suffixes, e.g. 32023D2454(02)
 export const CELEX_REGEX = /^\d[A-Z0-9()]{4,30}$/;
 
+// CELEX_REGEX, or the CELEX of a consolidated version: sector 0 plus a
+// "-YYYYMMDD" suffix, e.g. "02016R0679-20160504" (issue #86). Only the tools
+// that read a document's text (eurlex_fetch, eurlex_structure) accept it;
+// Cellar serves a consolidated version through the same REST path as any
+// other CELEX. The hyphen and digits are safe in that URI path segment.
+export const DOCUMENT_CELEX_REGEX = /^(?:\d[A-Z0-9()]{4,30}|0[A-Z0-9()]{4,30}-\d{8})$/;
+
 // In-memory TTL caches on CellarClient (Task 6). Expiry is checked on read
 // only — no background timers. Errors are never cached; legitimate "not
 // found" (null) results ARE cached, since re-querying Cellar for the same
@@ -60,6 +67,16 @@ export const CONSOLIDATED_VERSIONS_LIMIT = 100;
 // Consolidation dates ("-YYYYMMDD" CELEX suffix) are EU calendar dates, so
 // "today" is taken in Brussels time when deciding which version applies.
 export const CONSOLIDATION_TIME_ZONE = 'Europe/Brussels';
+
+// Caps for eurlex_case_law with a provision filter (#89). The act-anchored
+// subquery returns one row per ruling (GROUP BY ?work), ranked client-side, so
+// it fetches all matches rather than an oversampled top-N. The largest set
+// measured live (2026-12-04): EU trade mark regulation 32009R0207 Art. 8 —
+// 2192 citing works from 3919 annotation rows. The outer query repeats a
+// ruling per resource type and title, hence the higher row cap. Hitting either
+// cap sets `truncated` on the result.
+export const CASE_LAW_PROVISION_WORK_LIMIT = 5000;
+export const CASE_LAW_PROVISION_ROW_LIMIT = 10000;
 export const METADATA_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 export const METADATA_CACHE_MAX_ENTRIES = 200;
 

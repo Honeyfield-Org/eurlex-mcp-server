@@ -38,3 +38,13 @@ describe('structureInputSchema (XOR refinement)', () => {
     ).toThrow(/only one identifier/)
   })
 })
+
+describe('structureSchema – consolidated CELEX (issue #86)', () => {
+  it('SS-CX1 – accepts a consolidated CELEX with a -YYYYMMDD suffix', () => {
+    expect(structureSchema.parse({ celex_id: '02015L2366-20250117' }).celex_id).toBe('02015L2366-20250117')
+  })
+
+  it('SS-CX2 – rejects a hyphenated CELEX without an 8-digit date', () => {
+    expect(() => structureSchema.parse({ celex_id: '02015L2366-2025' })).toThrow()
+  })
+})

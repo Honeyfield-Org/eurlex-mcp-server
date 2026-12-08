@@ -250,3 +250,22 @@ describe('handleEurlexMetadata() – effect dates from the Cellar notice', () =>
     expect(result.structuredContent).toEqual(mockResult)
   })
 })
+
+describe('handleEurlexMetadata() – dated ELI of a consolidated version (issue #86)', () => {
+  it('MD-CX1 – rejects an ELI that resolves to a consolidated version, without querying metadata', async () => {
+    mockResolveCelexId.mockResolvedValueOnce('02015L2366-20250117')
+
+    const result = await handleEurlexMetadata({
+      eli: 'http://data.europa.eu/eli/dir/2015/2366/2025-01-17',
+      language: 'ENG',
+    })
+
+    expect(result.isError).toBe(true)
+    const text = result.content[0].text
+    expect(text).toContain('02015L2366-20250117')
+    expect(text).toContain('consolidated version')
+    expect(text).toMatch(/without the date/)
+    expect(mockMetadataQuery).not.toHaveBeenCalled()
+    expect(mockEffectDatesQuery).not.toHaveBeenCalled()
+  })
+})

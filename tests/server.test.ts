@@ -66,6 +66,10 @@ vi.mock('../src/prompts/guide.js', () => ({
   registerGuidePrompt: vi.fn(),
 }))
 
+vi.mock('../src/tools/guide.js', () => ({
+  registerGuideTool: vi.fn(),
+}))
+
 // ---------------------------------------------------------------------------
 // Reset mocks and module registry between tests for isolation
 // ---------------------------------------------------------------------------
@@ -85,10 +89,14 @@ describe('createServer()', () => {
 
     createServer()
 
-    expect(McpServer).toHaveBeenCalledWith({
-      name: 'eurlex-mcp-server',
-      version: VERSION,
-    })
+    const { SERVER_INSTRUCTIONS } = await import('../src/instructions.js')
+    expect(McpServer).toHaveBeenCalledWith(
+      {
+        name: 'eurlex-mcp-server',
+        version: VERSION,
+      },
+      { instructions: SERVER_INSTRUCTIONS },
+    )
   })
 
   it('S1 – createServer returns an McpServer instance', async () => {
@@ -205,5 +213,14 @@ describe('createServer()', () => {
     createServer()
 
     expect(registerSparqlTool).toHaveBeenCalledOnce()
+  })
+
+  it('S14 – createServer calls registerGuideTool', async () => {
+    const { registerGuideTool } = await import('../src/tools/guide.js')
+    const { createServer } = await import('../src/server.js')
+
+    createServer()
+
+    expect(registerGuideTool).toHaveBeenCalledOnce()
   })
 })

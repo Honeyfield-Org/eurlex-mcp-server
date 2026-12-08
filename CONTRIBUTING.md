@@ -1,10 +1,12 @@
 # Contributing to eurlex-mcp-server
 
 Thank you for your interest in contributing! This guide will help you get started.
+`CLAUDE.md` holds the full architecture notes and the Cellar quirks; this file is the
+short path from clone to pull request.
 
 ## Prerequisites
 
-- **Node.js** >= 20
+- **Node.js** >= 20 (CI runs Node 20 and 22)
 - **pnpm** (install via `corepack enable`)
 
 ## Getting Started
@@ -14,45 +16,44 @@ Thank you for your interest in contributing! This guide will help you get starte
 git clone https://github.com/<your-username>/eurlex-mcp-server.git
 cd eurlex-mcp-server
 
-# Install dependencies
+# Install dependencies (also installs the Husky git hooks)
 pnpm install
 
-# Build
-pnpm build
+# Build (prebuild runs the type check)
+pnpm run build
 
-# Run checks
-pnpm test
+# Run the full gate CI runs
+pnpm run check
 ```
+
+No API key is needed: the EUR-Lex Cellar endpoint is public.
 
 ## Architecture Overview
 
 ```
 src/
-  index.ts          # Entry point — stdio/HTTP transport selection
-  http.ts           # Entry point — HTTP/StreamableHTTP transport
-  server.ts         # MCP server setup, tool registration
-  constants.ts      # Shared constants (endpoints, regex, limits)
-  types.ts          # Shared TypeScript types
-  utils.ts          # Utility functions
-  schemas/          # Zod schemas for tool input validation
-    searchSchema.ts
-    fetchSchema.ts
-    metadataSchema.ts
-    citationsSchema.ts
-    eurovocSchema.ts
-    consolidatedSchema.ts
-  tools/            # Tool implementations (one file per tool)
-    search.ts
-    fetch.ts
-    metadata.ts
-    citations.ts
-    eurovoc.ts
-    consolidated.ts
+  index.ts           # Entry point — stdio transport
+  http.ts            # Entry point — Streamable HTTP (Express, one McpServer per session)
+  server.ts          # createServer(): server instructions, tool + prompt registration
+  instructions.ts    # Short routing text sent as server `instructions` on initialize
+  version.ts         # VERSION constant (from package.json)
+  constants.ts       # Endpoints, timeouts, cache TTLs, CELEX_REGEX, SPARQL limits
+  languages.ts       # The 24 EU languages — single source of truth (LANGUAGE_ENUM, DEFAULT_LANGUAGE)
+  countries.ts       # The 27 member states — single source of truth (COUNTRY_ENUM)
+  types.ts           # ToolResult<T> + per-tool output/param types
+  utils.ts           # processContent, toolError, toCallToolResult, …
+  schemas/           # One Zod file per tool: input schema + output schema
+  tools/             # Thin handlers — one file per tool (handleEurlexX + registerXTool)
   services/
-    cellarClient.ts # HTTP/SPARQL client for EUR-Lex Cellar API
-  prompts/          # MCP prompt templates
-    guide.ts
+    cellarClient.ts  # ALL SPARQL + REST calls, retry, TTL caches, escapeSparqlString
+    …                # Pure helpers (identifiers, notices, effect dates, TTL cache)
+  prompts/
+    guide.ts         # GUIDE_TEXT + `eurlex_guide` prompt: CDM cheat sheet + tool overview + search strategy
+                     # (src/tools/guide.ts serves the same text as the `eurlex_guide` tool)
 ```
+
+`src/tools/*` stay **thin**: they validate input, call `sharedCellarClient`, and shape the
+result. Network I/O, SPARQL construction, retry and caching belong in `cellarClient.ts`.
 
 **Data flow:**
 
@@ -65,117 +66,189 @@ HTTP:   MCP Client → http.ts  → server.ts → tools/*.ts → cellarClient.ts
 
 | Command | Description |
 |---------|-------------|
-| `pnpm dev` | Start dev server with hot reload (tsx watch) |
-| `pnpm build` | Compile TypeScript to `dist/` |
-| `pnpm test` | Run unit tests with Vitest |
-| `pnpm test:integration` | Run integration tests against live API |
+| `pnpm run dev` | Start the stdio server with hot reload (tsx watch) |
+| `pnpm run dev:http` | Start the HTTP server with tsx |
+| `pnpm run build` | Type-check and compile TypeScript to `dist/` |
+| `pnpm run check` | typecheck + typecheck:tests + lint + format:check + unit tests (the CI gate) |
+| `pnpm test` | Unit tests with Vitest (fetch is mocked, no network) |
+| `pnpm run test:coverage` | Unit tests with V8 coverage report |
+| `pnpm run test:integration` | Integration + eval tests against the live Cellar API |
+| `pnpm run inspect` | Manual testing via the MCP Inspector |
 
 ## Code Conventions
 
-- **English tool descriptions** -- all user-facing tool names and descriptions are in English.
-- **ESM with `.js` extensions** -- import paths use `.js` extensions (TypeScript ESM convention).
-- **Type imports** -- use `import type { ... }` for type-only imports.
-- **Strict Zod schemas** -- all tool inputs are validated with `.strict()` schemas (no extra properties).
-- **No `any`** -- avoid `any` types; use `unknown` and narrow with type guards.
+- **English only** — tool names, descriptions, `.describe()` texts and error messages are English.
+- **ESM with `.js` extensions** — relative imports use `.js` extensions (TypeScript ESM, `Node16` resolution).
+- **Type imports** — use `import type { ... }` for type-only imports.
+- **Strict Zod schemas** — all tool inputs are validated with `.strict()` schemas (no extra properties).
+- **Shared enums** — use `LANGUAGE_ENUM` / `DEFAULT_LANGUAGE` and `COUNTRY_ENUM`; never re-declare a language or country list.
+- **No `any`** — use `unknown` and narrow with type guards; prefix unused variables with `_`.
+- **SPARQL safety** — every user-supplied string interpolated into SPARQL goes through `escapeSparqlString`.
 
 ## Formatting & Linting
 
 The project uses:
 
-- **Prettier** for code formatting
-- **ESLint** for linting
-- **Husky** pre-commit hooks to enforce both
+- **Prettier** — single quotes, trailing commas, semicolons, `printWidth` 100
+- **ESLint** — typescript-eslint + import-x (import order is enforced)
+- **Husky** — a pre-commit hook runs `lint-staged` (`prettier --write` + `eslint --fix` on staged
+  `src/**/*.ts`), a `commit-msg` hook runs commitlint
 
-Before committing, ensure your code passes:
+Before pushing, make sure the CI gate is green:
 
 ```bash
-pnpm build   # type-check
-pnpm test    # unit tests
+pnpm run check
 ```
-
-The pre-commit hook will run formatting and linting automatically.
 
 ## Writing Tests
 
-- **Framework**: Vitest
-- **Location**: `tests/` directory (flat structure, one file per module)
-- **HTTP mocking**: Mock `cellarClient.ts` functions -- do not make real HTTP calls in unit tests
-- **Integration tests**: Placed in `tests/integration/`, run with `pnpm test:integration`. One file: `pnpm test:integration tests/integration/<file>` — do not insert `--` before the path; pnpm forwards it and vitest then ignores the filter and runs the whole suite
+- **Framework**: Vitest. Write the reproducing or covering test first (TDD).
+- **Unit tests**: flat in `tests/`, e.g. `tests/<name>.tool.test.ts` for a handler and
+  `tests/<name>Schema.test.ts` for a schema. They never touch the network.
+- **Mocking**: mock `sharedCellarClient` from `src/services/cellarClient.js` with `vi.mock`
+  (client tests in `tests/cellarClient.*.test.ts` mock `fetch` instead).
+- **Integration + eval tests**: `tests/integration/` and `tests/eval/` hit the live Cellar
+  endpoint and run only via `pnpm run test:integration`, never in CI. One file:
+  `pnpm run test:integration tests/integration/<file>` — do not insert `--` before the path;
+  pnpm forwards it and vitest then ignores the filter and runs the whole suite.
+- **Coverage floor** is enforced in `vitest.config.ts`; a PR must not lower it.
 
-Example test structure:
+Example handler test:
 
 ```typescript
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-describe('toolName', () => {
-  it('should return results for valid input', async () => {
-    // Arrange: mock the cellar client
-    // Act: call the tool handler
-    // Assert: verify the response
-  })
-})
+const { mockFindThing } = vi.hoisted(() => ({ mockFindThing: vi.fn() }));
+
+vi.mock('../src/services/cellarClient.js', () => ({
+  CellarClient: vi.fn(),
+  sharedCellarClient: { findThing: mockFindThing },
+}));
+
+import { handleEurlexMyTool } from '../src/tools/myTool.js';
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('handleEurlexMyTool()', () => {
+  it('returns results for valid input', async () => {
+    mockFindThing.mockResolvedValueOnce([/* … */]);
+    const result = await handleEurlexMyTool({ celex_id: '32016R0679', language: 'ENG' });
+    expect(result.isError).toBeUndefined();
+  });
+});
 ```
 
 ## Adding a New Tool
 
-1. **Define the schema** in `src/schemas/<toolName>Schema.ts`:
+Follow the schema → client → handler → registration → docs chain:
+
+1. **Schema** in `src/schemas/<name>Schema.ts` — a `.strict()` input schema and an output
+   schema:
 
    ```typescript
-   import { z } from 'zod'
+   import { z } from 'zod';
 
-   export const myToolSchema = z.object({
-     param: z.string().describe('Description of param'),
-   }).strict()
+   import { CELEX_REGEX } from '../constants.js';
+   import { DEFAULT_LANGUAGE, LANGUAGE_ENUM } from '../languages.js';
 
-   export type MyToolInput = z.infer<typeof myToolSchema>
+   export const myToolSchema = z
+     .object({
+       celex_id: z.string().regex(CELEX_REGEX).describe('CELEX identifier, e.g. "32016R0679"'),
+       language: LANGUAGE_ENUM.default(DEFAULT_LANGUAGE).describe('Cellar 3-letter language code'),
+     })
+     .strict();
+
+   export const myToolOutputSchema = z.object({
+     celex_id: z.string(),
+     // …
+   });
    ```
 
-2. **Implement the tool** in `src/tools/<toolName>.ts`:
+   Object-level rules ("exactly one of …") go in a `superRefine`; the SDK strips it, so the
+   handler must re-validate with an explicit `.parse()`.
+
+2. **Client method** in `src/services/cellarClient.ts` — build the SPARQL/REST call there,
+   escape user strings with `escapeSparqlString` (plus `escapeRegexMetachars` inside a
+   `REGEX(...)`). Check any new or changed Cellar query against the live endpoint before
+   release: unit tests mock `fetch` and cannot catch a query that times out.
+
+3. **Handler + registration** in `src/tools/<name>.ts`:
 
    ```typescript
-   import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-   import { myToolSchema } from '../schemas/myToolSchema.js'
-   import { CellarClient } from '../services/cellarClient.js'
-   import { toolError } from '../utils.js'
+   import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-   export async function handleMyTool(input: MyToolInput) {
+   import { myToolOutputSchema, myToolSchema } from '../schemas/myToolSchema.js';
+   import { sharedCellarClient } from '../services/cellarClient.js';
+   import type { MyToolResult, ToolResult } from '../types.js';
+   import { toCallToolResult, toolError } from '../utils.js';
+
+   export async function handleEurlexMyTool(input: {
+     celex_id: string;
+     language: string;
+   }): Promise<ToolResult<MyToolResult>> {
      try {
-       const parsed = myToolSchema.parse(input)
-       const client = new CellarClient()
-       // Build SPARQL query or REST call, transform and return results
+       const result = await sharedCellarClient.findThing(input.celex_id, input.language);
+       return {
+         content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+         structuredContent: result,
+       };
      } catch (error) {
-       return toolError(error)
+       return toolError(error);
      }
    }
 
    export function registerMyTool(server: McpServer): void {
-     server.tool(
+     server.registerTool(
        'eurlex_my_tool',
-       'Description of the tool',
-       myToolSchema.shape,
-       { readOnlyHint: true, destructiveHint: false },
-       async (params) => handleMyTool(params),
-     )
+       {
+         description: 'Self-contained description: what it returns, inputs, when to use another tool.',
+         inputSchema: myToolSchema.shape,
+         outputSchema: myToolOutputSchema.shape,
+         annotations: {
+           title: 'Short display title',
+           readOnlyHint: true,
+           destructiveHint: false,
+           idempotentHint: true,
+           openWorldHint: true,
+         },
+       },
+       async (params) => toCallToolResult(await handleEurlexMyTool(params)),
+     );
    }
    ```
 
-3. **Register the tool** in `src/server.ts` -- import and call `registerMyTool(server)`.
+   Tools that call Cellar set `openWorldHint: true`; only a static tool such as `eurlex_guide`
+   sets it to `false`. Use `server.registerTool(...)`; the older `server.tool(...)` overloads are deprecated in
+   the MCP SDK.
 
-4. **Write tests** in `tests/tools/<toolName>.test.ts`.
+4. **Register** the tool in `createServer()` in `src/server.ts`.
+
+5. **Sync the docs by hand** — an LLM picks a tool from its description alone, so keep the
+   description self-contained, then update:
+   - the `eurlex_guide` prompt (`src/prompts/guide.ts`),
+   - the server instructions (`src/instructions.ts`, routing only, under 2048 characters),
+   - `README.md` (tool reference) and the tool table in `CLAUDE.md`.
+
+   `tests/instructions.test.ts` fails if a registered tool is missing from the server
+   instructions or the instructions grow past 2048 characters.
+
+   Then add tests for the schema and the handler (see above).
 
 ## Submitting Changes
 
 1. **Create a branch** from `main`:
    ```bash
-   git checkout -b feature/my-change
+   git checkout -b feat/my-change
    ```
 
-2. **Run all checks** before pushing:
+2. **Run the CI gate** before pushing:
    ```bash
-   pnpm build && pnpm test
+   pnpm run check
    ```
 
-3. **Use conventional commits**:
+3. **Use conventional commits** (enforced by commitlint):
    - `feat: add new tool for ...`
    - `fix: handle empty SPARQL response`
    - `docs: update README`
@@ -184,18 +257,17 @@ describe('toolName', () => {
    - `chore: update dependencies`
 
 4. **Open a Pull Request** against `main` with a clear description of what changed and why.
+   Feature and fix PRs do not bump the version; releases are separate.
 
 ## Releasing
 
-Releases are triggered by version tags:
+Maintainers release in two steps:
 
-```bash
-pnpm version patch   # or minor / major
-git push --follow-tags
-```
-
-This publishes to npm via CI.
+1. A **version-bump PR** (the `version` in `package.json`) merged into `main` like any other change.
+2. A **`v*` tag** on that commit, pushed to GitHub. `release.yml` then creates the GitHub
+   Release, publishes to npm via Trusted Publishing (OIDC, no token), builds the Docker image
+   and deploys it; the deploy step verifies the live version.
 
 ## Questions?
 
-Open an issue on [GitHub](https://github.com/philrox/eurlex-mcp-server/issues) -- we are happy to help.
+Open an issue on [GitHub](https://github.com/Honeyfield-Org/eurlex-mcp-server/issues) — we are happy to help.

@@ -1,23 +1,28 @@
 import { z } from 'zod';
 
-import { CELEX_REGEX, MAX_CHARS_DEFAULT, MAX_CHARS_LIMIT, MAX_CHARS_MIN } from '../constants.js';
+import {
+  DOCUMENT_CELEX_REGEX,
+  MAX_CHARS_DEFAULT,
+  MAX_CHARS_LIMIT,
+  MAX_CHARS_MIN,
+} from '../constants.js';
 import { DEFAULT_LANGUAGE, LANGUAGE_ENUM } from '../languages.js';
 
 export const fetchSchema = z
   .object({
     celex_id: z
       .string()
-      .regex(CELEX_REGEX)
+      .regex(DOCUMENT_CELEX_REGEX)
       .optional()
       .describe(
-        'CELEX identifier, e.g. "32024R1689" (AI Act). Provide exactly one of celex_id, eli, or oj_ref.',
+        'CELEX identifier, e.g. "32024R1689" (AI Act), or the CELEX of a consolidated version, e.g. "02016R0679-20160504" (the consolidated_celex returned by eurlex_consolidated). Provide exactly one of celex_id, eli, or oj_ref.',
       ),
     eli: z
       .string()
       .min(1)
       .optional()
       .describe(
-        'European Legislation Identifier (ELI), short or full form, e.g. "reg/2016/679" or "http://data.europa.eu/eli/reg/2016/679/oj" (GDPR). Resolved to a CELEX ID via Cellar. Provide exactly one of celex_id, eli, or oj_ref.',
+        'European Legislation Identifier (ELI), short or full form, e.g. "reg/2016/679" or "http://data.europa.eu/eli/reg/2016/679/oj" (GDPR). A dated ELI such as "http://data.europa.eu/eli/dir/2015/2366/2025-01-17" names a consolidated version and resolves only when the date is exactly that version\'s consolidation date. Resolved to a CELEX ID via Cellar. Provide exactly one of celex_id, eli, or oj_ref.',
       ),
     oj_ref: z
       .string()

@@ -209,6 +209,28 @@ describe('Phase 5 – Live Validation', () => {
     )
   }, TIMEOUT)
 
+  // ID-LIVE-4 (#86 probe, 2026-12-04): a consolidated version has its own dated
+  // ELI without "/oj"; it resolves to the consolidated CELEX.
+  it('ID-LIVE-4: a dated ELI resolves to the consolidated CELEX', async () => {
+    expect(
+      await client.resolveEliToCelex('http://data.europa.eu/eli/dir/2015/2366/2025-01-17')
+    ).toBe('02015L2366-20250117')
+    expect(await client.resolveEliToCelex('reg/2016/679/2016-05-04')).toBe('02016R0679-20160504')
+  }, TIMEOUT)
+
+  // CON-LIVE-2 (#86): eurlex_consolidated with an as-of date returns the PSD2
+  // version that applied then (versions 2015-12-23, 2024-04-08, 2025-01-17), and
+  // the consolidated CELEX is fetchable through the plain document path.
+  it('CON-LIVE-2: fetchConsolidated with a date picks the version that applied then', async () => {
+    const result = await client.fetchConsolidated('dir', 2015, 2366, 'ENG', '2020-03-01')
+    expect(result.consolidatedCelex).toBe('02015L2366-20151223')
+    expect(result.upcomingConsolidatedCelex).toBe('02015L2366-20240408')
+    expect(result.eliUrl).toBe('http://data.europa.eu/eli/dir/2015/2366/2015-12-23')
+
+    const viaFetch = await client.fetchDocument('02015L2366-20151223', 'ENG')
+    expect(stripHtml(viaFetch)).toBe(stripHtml(result.content))
+  }, TIMEOUT)
+
   // CL-LIVE-1 (Task 3): ECLI lookup — Google Spain by ECLI resolves to CELEX
   // 62012CJ0131 with type JUDG. Exercises the cdm:case-law_ecli anchor.
   it('CL-LIVE-1: caseLawQuery by ECLI finds Google Spain (62012CJ0131)', async () => {
@@ -245,6 +267,30 @@ describe('Phase 5 – Live Validation', () => {
     for (const r of result.results) {
       expect(r.celex).toMatch(/^6/) // sector-6 CELEX
       expect(r.type).toBe('JUDG')
+    }
+  }, TIMEOUT)
+
+  // CL-LIVE-PROV (#89): provision filter on GDPR Art. 17 with type=JUDG — the
+  // combination that timed out before the anchor became a LIMITed subquery.
+  // C-460/20 (62020CJ0460) is tagged as interpreting Art. 17(3)(a); verified
+  // live 2026-12-04.
+  it('CL-LIVE-PROV: caseLawQuery provision=17 ranks GDPR Art. 17 rulings', async () => {
+    const result = await client.caseLawQuery({
+      related_celex: '32016R0679',
+      provision: '17',
+      court: 'COURT_JUSTICE',
+      type: 'JUDG',
+      language: 'ENG',
+      limit: 50,
+    })
+
+    expect(result.total).toBeGreaterThanOrEqual(5)
+    expect(result.results[0].provision_match?.relevance).toBe('subject')
+    const google = result.results.find((r) => r.celex === '62020CJ0460')
+    expect(google?.provision_match?.relations).toContain('interprets')
+    for (const r of result.results) {
+      expect(r.type).toBe('JUDG')
+      for (const code of r.provision_match?.provisions ?? []) expect(code).toMatch(/^A0*17(P|L|SNT|$)/)
     }
   }, TIMEOUT)
 

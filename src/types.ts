@@ -126,6 +126,8 @@ export interface CaseLawQueryParams {
   ecli?: string;
   /** CELEX of a legal act; returns case law interpreting it. */
   related_celex?: string;
+  /** Provision of related_celex ("17(1)(b)", "A17P1LB", ...); see services/provision.ts. */
+  provision?: string;
   /** COURT_JUSTICE | GENERAL_COURT | any */
   court: string;
   /** JUDG | ORDER | OPIN_AG | any */
@@ -144,11 +146,24 @@ export interface CaseLawEntry {
   date: string;
   type: string;
   eurlex_url: string;
+  /** Present only when a provision filter was applied. */
+  provision_match?: ProvisionMatch;
+}
+
+export interface ProvisionMatch {
+  relevance: 'subject' | 'discussed' | 'mentioned';
+  relations: ('interprets' | 'cites')[];
+  provisions: string[];
+  citing_paragraphs: number[];
 }
 
 export interface CaseLawResult {
   results: CaseLawEntry[];
   total: number;
+  /** Provision filter only: rulings matched before `limit` was applied. */
+  total_matched?: number;
+  /** Provision filter only: a row cap was reached, so matches may be missing. */
+  truncated?: boolean;
 }
 
 export interface TranspositionQueryParams {
@@ -329,9 +344,16 @@ export interface ConsolidatedResult {
   consolidated_celex: string;
   /** ISO date parsed from the CELEX's "-YYYYMMDD" suffix, or `null` when absent. */
   consolidation_date: string | null;
+  /** The date the version was chosen for: the `date` input, or today (Brussels). */
+  as_of_date: string;
   /**
-   * ISO date of the earliest consolidation dated after today (amendments
-   * already published but not yet applicable), or `null` when there is none.
+   * ISO date of the earliest consolidation dated after `as_of_date`, or `null`
+   * when there is none.
    */
   upcoming_consolidation_date: string | null;
+}
+
+/** Output of `eurlex_guide`: the research guide as Markdown. */
+export interface GuideResult {
+  guide: string;
 }

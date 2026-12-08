@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 MCP server for EU law via the EUR-Lex **Cellar** API (SPARQL + REST). Exposes
-**11 read-only tools** and one guide prompt over two transports: **stdio** and
+**12 read-only tools**, one guide prompt and short server `instructions` over two transports: **stdio** and
 **Streamable HTTP**. No API key — Cellar is a public endpoint.
 
 ## Quick Start
@@ -69,9 +69,10 @@ follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`,
 src/
 ├── index.ts              # Entry point (stdio transport)
 ├── http.ts               # Entry point (Streamable HTTP, Express, per-session)
-├── server.ts             # createServer(): registers 11 tools + the guide prompt
+├── server.ts             # createServer(): server instructions + registers 12 tools + the guide prompt
+├── instructions.ts       # SERVER_INSTRUCTIONS sent on initialize (< 2048 chars, Claude Code truncates)
 ├── version.ts            # Shared VERSION constant (from package.json)
-├── constants.ts          # Endpoints, timeouts, cache TTLs, CELEX_REGEX, RESOURCE_TYPES, SPARQL limits
+├── constants.ts          # Endpoints, timeouts, cache TTLs, CELEX_REGEX / DOCUMENT_CELEX_REGEX, RESOURCE_TYPES, SPARQL limits
 ├── languages.ts          # EU_LANGUAGES (24) — single source of truth; LANGUAGE_ENUM, LANGUAGE_ISO_MAP, DEFAULT_LANGUAGE
 ├── countries.ts          # EU member states (27) — single source of truth; alpha2↔alpha3, COUNTRY_ENUM
 ├── types.ts              # ToolResult<T> + per-tool output/param types
@@ -91,7 +92,8 @@ src/
 │   ├── search.ts          # handleEurlexSearch + registerSearchTool(server)
 │   └── …
 └── prompts/
-    └── guide.ts           # `eurlex_guide` prompt: CDM cheat sheet + tool overview + search strategy
+    └── guide.ts           # GUIDE_TEXT + `eurlex_guide` prompt: CDM cheat sheet + tool overview + search strategy
+                           # (src/tools/guide.ts serves it, minus the tool overview, as the `eurlex_guide` tool)
 ```
 
 **The layering that matters:** `src/tools/*` are *thin* — they validate input,
@@ -126,13 +128,16 @@ Follow the schema → tool → client → registration chain:
 4. **Registration**: `server.registerTool(name, { description, inputSchema:
    schema.shape, outputSchema: schema.shape, annotations }, handler)`.
    `annotations` carries the display `title` plus `readOnlyHint: true`,
-   `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` (all
-   tools are read-only against an external API). Add the `register…` call to
+   `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` (the
+   tools are read-only against an external API; only `eurlex_guide`, a static
+   text, has `openWorldHint: false`). Add the `register…` call to
    `createServer()` in `src/server.ts`.
 5. **Sync docs**: tool `description`s are **self-contained** (an LLM picks a tool
-   from the description alone). When tools change, update **both** the
-   `eurlex_guide` prompt (`src/prompts/guide.ts`) and `README.md` — they are kept
-   in sync by hand.
+   from the description alone). When tools change, update the
+   `eurlex_guide` prompt (`src/prompts/guide.ts`), the server instructions
+   (`src/instructions.ts`, routing only, keep under 2048 chars) and `README.md` —
+   they are kept in sync by hand. `tests/instructions.test.ts` fails if a
+   registered tool is missing from the instructions.
 
 ### CellarClient internals
 
@@ -245,7 +250,7 @@ so a reverse proxy in front must forward `Host` **unchanged** (e.g. nginx
 `proxy_set_header Host $host;`), including the port if non-default — otherwise
 every request is rejected.
 
-## MCP Tools (11)
+## MCP Tools (12)
 
 All read-only. Language-aware tools accept any of the 24 official EU languages as
 a Cellar 3-letter code (default `ENG`, or `EURLEX_DEFAULT_LANGUAGE` if set — see
@@ -259,15 +264,18 @@ a Cellar 3-letter code (default `ENG`, or `EURLEX_DEFAULT_LANGUAGE` if set — s
 | `eurlex_metadata` | Structured metadata (dates, in-force, authors, legal basis, EuroVoc, directory codes) |
 | `eurlex_citations` | Citation graph — cites / cited_by / both |
 | `eurlex_by_eurovoc` | Thematic search by EuroVoc concept (label or URI) |
-| `eurlex_consolidated` | Consolidated text that applies today (sector-3 acts) |
+| `eurlex_consolidated` | Consolidated text that applies today or on a `date` (sector-3 acts) |
 | `eurlex_case_law` | CJEU judgments / orders / AG opinions (sector 6) |
 | `eurlex_transposition` | National implementing measures for a directive (sector 7) |
 | `eurlex_structure` | Document outline with plain-text offsets |
 | `eurlex_summary` | Plain-language LEGISSUM summary |
 | `eurlex_sparql` | Raw read-only `SELECT`/`ASK` escape hatch |
+| `eurlex_guide` | Returns the research guide (the prompt minus its tool overview), incl. the CDM cheat sheet |
 
 Plus the **`eurlex_guide`** prompt — a CDM ontology cheat sheet and tool-routing
-guide (mainly for driving `eurlex_sparql`).
+guide (mainly for driving `eurlex_sparql`). Prompts are user-controlled in MCP, so
+the same text (minus the per-tool overview) is also the `eurlex_guide` tool, and a short routing version goes out
+as server `instructions` on `initialize` (#88).
 
 ## Cellar Quirks Worth Knowing
 
@@ -304,10 +312,27 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   made per call (#85). The list is anchored on the base act via
   `cdm:act_consolidated_consolidates_resource_legal` (which also links the acts
   it amends, hence the prefix filter); a `REGEX` over every CELEX literal timed
-  out live on 2026-12-03.
+  out live on 2026-12-03. The version date is EUR-Lex's "start date" (the day
+  the latest included amendment applies), so `date` (#86) picks the newest
+  version dated on or before it from the same cached list — no extra query.
+- **Consolidated versions are fetchable like any CELEX**: Cellar REST serves
+  `0…-YYYYMMDD` through the same path, so `eurlex_fetch`/`eurlex_structure`
+  accept it (`DOCUMENT_CELEX_REGEX`). Each version also carries a dated ELI
+  (`eli/dir/2015/2366/2025-01-17`, no `/oj`), resolved by exact match only.
 - **Case-number hyphens vary**: titles spell case numbers with U+002D or U+2011
   (`C‑131/12` Google Spain vs `C-311/18` Schrems II). `eurlex_case_law` ORs the
   hyphen variants of a `query` (`hyphenVariants`, #87).
+- **Provision tags live in `owl:Axiom` annotations** (#89): `eurlex_case_law`'s
+  `provision` filter reads `annot:reference_to_modified_location` (interprets)
+  and `annot:fragment_cited_target` / `annot:fragment_citing_source` (cites)
+  for one act (codes like `A17P1LB`, `A04PT7`, `A07LF`, `C39`; parser in
+  `services/provision.ts`). The act-anchored part must be a subquery **with its
+  own LIMIT**: inline, or as a subquery without LIMIT, a constant resource-type
+  (`type=JUDG`) became Virtuoso's driving pattern and timed out (2026-12-04).
+  It groups per ruling (`GROUP_CONCAT` of `how|code|paragraphs`) and keeps only
+  sector 6, so the cap counts rulings: EU trade mark regulation Art. 8 has 2192
+  citing works from 3919 annotation rows, which a row cap silently truncated.
+  Tags lag about six months and Treaty/Charter articles carry none.
 - **NIM titles are member-state-language only** — stored on `cdm:work_title`
   (no per-language expression title) and returned **untranslated**; the
   `language` param on `eurlex_transposition` only sets the `eurlex_url` locale.
