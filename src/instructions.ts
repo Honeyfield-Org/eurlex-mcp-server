@@ -25,6 +25,6 @@ Which tool:
 
 CELEX numbers:
 - Legislation: 3 + year + R (regulation) / L (directive) / D (decision) + 4-digit number, e.g. 32016R0679 GDPR, 32024R1689 AI Act, 32022L2555 NIS2.
-- Case law: 6 + year of the case number + document code + 4-digit case number. Codes: CJ / TJ judgment, CO / TO order, CC Advocate General opinion (C = Court of Justice, T = General Court). Examples: judgment C-131/12 -> 62012CJ0131, order T-548/25 -> 62025TO0548. Joined cases or unsure of the code? Look the case number up with eurlex_case_law(query).
+- Case law: 6 + year of the case number + document code + 4-digit case number. Codes: CJ / TJ judgment, CO / TO order, CC / TC Advocate General opinion (C = Court of Justice, T = General Court). Examples: judgment C-131/12 -> 62012CJ0131, order T-548/25 -> 62025TO0548. Joined cases or unsure of the code? Look the case number up with eurlex_case_law(query).
 
 Languages are Cellar 3-letter codes (ENG, DEU, FRA, ...). Long texts are paginated: pass the returned next_offset as offset until it is null.`;

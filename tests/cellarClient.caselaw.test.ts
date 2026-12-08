@@ -583,9 +583,11 @@ describe('case-number CELEX fast-path (#97)', () => {
 
     expect(mockFetch).toHaveBeenCalledTimes(1)
     const [, options] = mockFetch.mock.calls[0] as [string, RequestInit]
-    expect(options.body).toContain(
-      'VALUES ?celex { "62012CJ0131"^^xsd:string "62012CO0131"^^xsd:string "62012CC0131"^^xsd:string }',
-    )
+    expect(options.body).toContain('VALUES ?celex {')
+    expect(options.body).toContain('"62012CJ0131"^^xsd:string')
+    expect(options.body).toContain('"62012CO0131"^^xsd:string')
+    expect(options.body).toContain('"62012CC0131"^^xsd:string')
+    expect(options.body).toContain('"62012CP0131"^^xsd:string')
     expect(options.body).not.toContain('CONTAINS(')
     expect(result.total).toBe(2)
     expect(result.results.map((r) => r.celex)).toEqual(['62012CJ0131', '62012CC0131'])
@@ -605,7 +607,11 @@ describe('case-number CELEX fast-path (#97)', () => {
 
     expect(mockFetch).toHaveBeenCalledTimes(1)
     const [, options] = mockFetch.mock.calls[0] as [string, RequestInit]
-    expect(options.body).toContain('VALUES ?celex { "62012CJ0131"^^xsd:string }')
+    expect(options.body).toContain('"62012CJ0131"^^xsd:string')
+    expect(options.body).toContain('"62012CJ0131(01)"^^xsd:string')
+    expect(options.body).not.toContain('62012CO0131')
+    expect(options.body).not.toContain('62012CC0131')
+    expect(options.body).not.toContain('62012CP0131')
     expect(options.body).toContain('resource-type/JUDG')
   })
 
@@ -621,7 +627,8 @@ describe('case-number CELEX fast-path (#97)', () => {
 
     await client.caseLawQuery(params({ query: '26/62', type: 'JUDG' }))
     const [, opt1] = mockFetch.mock.calls[0] as [string, RequestInit]
-    expect(opt1.body).toContain('VALUES ?celex { "61962CJ0026"^^xsd:string }')
+    expect(opt1.body).toContain('"61962CJ0026"^^xsd:string')
+    expect(opt1.body).not.toContain('61962CO0026')
 
     mockBindings([
       {
@@ -634,7 +641,9 @@ describe('case-number CELEX fast-path (#97)', () => {
 
     await client.caseLawQuery(params({ query: 'T-548/25', type: 'ORDER' }))
     const [, opt2] = mockFetch.mock.calls[1] as [string, RequestInit]
-    expect(opt2.body).toContain('VALUES ?celex { "62025TO0548"^^xsd:string }')
+    expect(opt2.body).toContain('"62025TO0548"^^xsd:string')
+    expect(opt2.body).toContain('"62025TO0548(02)"^^xsd:string')
+    expect(opt2.body).not.toContain('62025TJ0548')
   })
 
   it('CL-CN5 – falls back to title scan when VALUES returns no rows (e.g. second number in a joined case)', async () => {
@@ -682,12 +691,19 @@ describe('case-number CELEX fast-path (#97)', () => {
   })
 
   it('CL-CN8 – skips the fast-path when another narrow anchor (related_celex / celex_id / ecli) is present', async () => {
-    mockBindings([])
-    await client.caseLawQuery(params({ query: 'C-311/18', related_celex: '32016R0679' }))
-    expect(mockFetch).toHaveBeenCalledTimes(1)
-    const [, opt] = mockFetch.mock.calls[0] as [string, RequestInit]
-    expect(opt.body).not.toContain('VALUES ?celex')
-    expect(opt.body).toContain('CONTAINS(LCASE(STR(?title)), LCASE("C-311/18"))')
+    for (const anchor of [
+      { related_celex: '32016R0679' },
+      { celex_id: '62018CJ0311' },
+      { ecli: 'ECLI:EU:C:2020:559' },
+    ]) {
+      mockFetch.mockReset()
+      mockBindings([])
+      await client.caseLawQuery(params({ query: 'C-311/18', ...anchor }))
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      const [, opt] = mockFetch.mock.calls[0] as [string, RequestInit]
+      expect(opt.body).not.toContain('VALUES ?celex')
+      expect(opt.body).toContain('CONTAINS(LCASE(STR(?title)), LCASE("C-311/18"))')
+    }
   })
 
   it('CL-CN9 – non-case-number query goes straight to the title scan in one request', async () => {

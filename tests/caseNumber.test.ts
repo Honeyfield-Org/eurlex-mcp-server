@@ -88,48 +88,80 @@ describe('parseCaseNumber()', () => {
 })
 
 describe('caseNumberToCelexCandidates()', () => {
-  it('CN10 – expands C- case numbers according to type', () => {
+  const withSuffixes = (base: string) => [
+    base,
+    `${base}(01)`,
+    `${base}(02)`,
+    `${base}(03)`,
+    `${base}(04)`,
+    `${base}(05)`,
+  ]
+
+  it('CN10 – expands C- case numbers with (01)-(05) suffixes and CP (VIEW_AG) for type=any', () => {
     const parsed = { court: 'C' as const, year: 2012, number: 131 }
     expect(caseNumberToCelexCandidates(parsed, { court: 'any', type: 'any' })).toEqual([
-      '62012CJ0131',
-      '62012CO0131',
-      '62012CC0131',
+      ...withSuffixes('62012CJ0131'),
+      ...withSuffixes('62012CO0131'),
+      ...withSuffixes('62012CC0131'),
+      '62012CP0131',
     ])
-    expect(caseNumberToCelexCandidates(parsed, { court: 'COURT_JUSTICE', type: 'JUDG' })).toEqual([
-      '62012CJ0131',
-    ])
-    expect(caseNumberToCelexCandidates(parsed, { court: 'any', type: 'ORDER' })).toEqual([
-      '62012CO0131',
-    ])
-    expect(caseNumberToCelexCandidates(parsed, { court: 'any', type: 'OPIN_AG' })).toEqual([
-      '62012CC0131',
-    ])
+    expect(caseNumberToCelexCandidates(parsed, { court: 'COURT_JUSTICE', type: 'JUDG' })).toEqual(
+      withSuffixes('62012CJ0131'),
+    )
+    expect(caseNumberToCelexCandidates(parsed, { court: 'any', type: 'ORDER' })).toEqual(
+      withSuffixes('62012CO0131'),
+    )
+    expect(caseNumberToCelexCandidates(parsed, { court: 'any', type: 'OPIN_AG' })).toEqual(
+      withSuffixes('62012CC0131'),
+    )
   })
 
-  it('CN11 – expands T- case numbers including TC (General Court AG opinion)', () => {
+  it('CN10b – PPU case includes CP (VIEW_AG) under type=any, and excludes procedural notice CN', () => {
+    const parsed = parseCaseNumber('C-601/15 PPU')!
+    const anyCandidates = caseNumberToCelexCandidates(parsed, { court: 'any', type: 'any' })
+    expect(anyCandidates).toContain('62015CJ0601')
+    expect(anyCandidates).toContain('62015CP0601')
+    expect(anyCandidates).not.toContain('62015CN0601')
+    // Specific procedure types do not include CP (whose resource-type is VIEW_AG).
+    expect(
+      caseNumberToCelexCandidates(parsed, { court: 'any', type: 'OPIN_AG' }),
+    ).not.toContain('62015CP0601')
+  })
+
+  it('CN11 – expands T- case numbers including TC (General Court AG opinion) and multi-order suffixes', () => {
     const parsed = { court: 'T' as const, year: 2025, number: 548 }
     expect(caseNumberToCelexCandidates(parsed, { court: 'any', type: 'any' })).toEqual([
-      '62025TJ0548',
-      '62025TO0548',
-      '62025TC0548',
+      ...withSuffixes('62025TJ0548'),
+      ...withSuffixes('62025TO0548'),
+      ...withSuffixes('62025TC0548'),
     ])
-    expect(caseNumberToCelexCandidates(parsed, { court: 'GENERAL_COURT', type: 'ORDER' })).toEqual([
-      '62025TO0548',
-    ])
-    expect(caseNumberToCelexCandidates(parsed, { court: 'GENERAL_COURT', type: 'OPIN_AG' })).toEqual(
-      ['62025TC0548'],
+    expect(caseNumberToCelexCandidates(parsed, { court: 'GENERAL_COURT', type: 'ORDER' })).toEqual(
+      withSuffixes('62025TO0548'),
     )
+    expect(caseNumberToCelexCandidates(parsed, { court: 'GENERAL_COURT', type: 'OPIN_AG' })).toEqual(
+      withSuffixes('62025TC0548'),
+    )
+
+    // Multi-order General Court case T-201/04 carries (02) and (03) orders.
+    const msft = caseNumberToCelexCandidates(parseCaseNumber('T-201/04')!, {
+      court: 'any',
+      type: 'any',
+    })
+    expect(msft).toContain('62004TJ0201')
+    expect(msft).toContain('62004TO0201')
+    expect(msft).toContain('62004TO0201(02)')
+    expect(msft).toContain('62004TO0201(03)')
   })
 
   it('CN12 – expands F- case numbers (CST: FJ/FO only, no OPIN_AG, only court=any)', () => {
     const parsed = { court: 'F' as const, year: 2011, number: 1 }
     expect(caseNumberToCelexCandidates(parsed, { court: 'any', type: 'any' })).toEqual([
-      '62011FJ0001',
-      '62011FO0001',
+      ...withSuffixes('62011FJ0001'),
+      ...withSuffixes('62011FO0001'),
     ])
-    expect(caseNumberToCelexCandidates(parsed, { court: 'any', type: 'JUDG' })).toEqual([
-      '62011FJ0001',
-    ])
+    expect(caseNumberToCelexCandidates(parsed, { court: 'any', type: 'JUDG' })).toEqual(
+      withSuffixes('62011FJ0001'),
+    )
     expect(caseNumberToCelexCandidates(parsed, { court: 'any', type: 'OPIN_AG' })).toEqual([])
     expect(caseNumberToCelexCandidates(parsed, { court: 'COURT_JUSTICE', type: 'any' })).toEqual([])
     expect(caseNumberToCelexCandidates(parsed, { court: 'GENERAL_COURT', type: 'any' })).toEqual([])
@@ -137,9 +169,9 @@ describe('caseNumberToCelexCandidates()', () => {
 
   it('CN13 – pads pre-1989 numbers to 4 digits', () => {
     const parsed = { court: 'C' as const, year: 1962, number: 26 }
-    expect(caseNumberToCelexCandidates(parsed, { court: 'any', type: 'JUDG' })).toEqual([
-      '61962CJ0026',
-    ])
+    expect(caseNumberToCelexCandidates(parsed, { court: 'any', type: 'JUDG' })).toEqual(
+      withSuffixes('61962CJ0026'),
+    )
   })
 
   it('CN14 – returns empty array when court filter contradicts the case prefix', () => {

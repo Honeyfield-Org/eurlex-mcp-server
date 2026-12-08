@@ -1003,16 +1003,18 @@ export class CellarClient {
     // free-text (query, celex_id, ecli, related_celex) only enters via
     // escapeSparqlString. The 3-letter language code IS the language-URI suffix.
     const lang = params.language;
-    const hasCelexCandidates = Boolean(candidateCelexes && candidateCelexes.length > 0);
+    const hasCelexCandidates = Boolean(candidateCelexes?.length);
 
     const whereLines: string[] = [];
 
     // Case-number fast-path (#97): anchor on the candidate CELEX IDs with a
     // typed VALUES block at the very top of WHERE so Virtuoso drives from it
-    // (~150–300 ms vs 17–29 s for the title CONTAINS scan). Plain untyped
+    // (~100–300 ms vs 17–29 s for the title CONTAINS scan). Plain untyped
     // literals return 0 rows in Virtuoso because resource_legal_id_celex is
-    // typed xsd:string (probed live 2026-12-08).
-    if (hasCelexCandidates && candidateCelexes) {
+    // typed xsd:string (probed live 2026-12-08). Candidate IDs are built
+    // internally from validated numbers/codes; escapeSparqlString is kept as
+    // defense-in-depth for direct callers.
+    if (candidateCelexes?.length) {
       const valuesList = candidateCelexes
         .map((id) => `"${escapeSparqlString(id)}"^^xsd:string`)
         .join(' ');

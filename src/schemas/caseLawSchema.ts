@@ -34,7 +34,7 @@ export const caseLawSchema = z
       .max(500)
       .optional()
       .describe(
-        'Title/party substring (e.g. "Schrems") or CJEU case number (e.g. "C-131/12", "T-548/25", "26/62"). Standalone case numbers are resolved directly to candidate CELEX IDs (fast) with automatic fallback to title search (e.g. for a later number in a joined case). Title matches are contiguous, case-insensitive, and hyphen-insensitive; CJEU titles begin with a boilerplate prefix ("Judgment of the Court …"), so party names appear after it.',
+        'Title/party substring (e.g. "Schrems") or CJEU case number (e.g. "C-131/12", "T-548/25", "26/62"). Standalone case numbers resolve directly to substantive ruling CELEX IDs (judgments, orders, AG opinions/views; omitting procedural notices when rulings exist) with automatic fallback to title search (e.g. for a later number in a joined case or a pending case). Title matches are contiguous, case-insensitive, and hyphen-insensitive; CJEU titles begin with a boilerplate prefix ("Judgment of the Court …"), so party names appear after it.',
       ),
     celex_id: z
       .string()
@@ -73,7 +73,7 @@ export const caseLawSchema = z
       .enum(CASE_LAW_TYPES)
       .default('any')
       .describe(
-        'Procedure type filter: JUDG=judgment, ORDER=court order, OPIN_AG=Advocate General opinion, any=all case-law document types (incl. procedural notices).',
+        'Procedure type filter: JUDG=judgment, ORDER=court order, OPIN_AG=Advocate General opinion, any=all case-law document types (for standalone case-number queries resolved via CELEX, procedural notices are omitted when substantive rulings exist).',
       ),
     language: LANGUAGE_ENUM.default(DEFAULT_LANGUAGE).describe(
       'Language of the title, as a Cellar 3-letter code (any of the 24 official EU languages, e.g. DEU, ENG, FRA, POL, SPA). A ruling with no title in this language yields no result.',

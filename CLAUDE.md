@@ -329,14 +329,15 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
 - **Case-number → CELEX fast-path** (#97): when `eurlex_case_law` receives a
   standalone case number (`C-131/12`, `T-548/25`, `F-1/11`, pre-1989 `26/62`,
   optional `P`/`PPU` suffix) with no other anchor, `caseLawQuery` first queries
-  the candidate sector-6 CELEX IDs (`CJ`/`CO`/`CC`, `TJ`/`TO`/`TC`, `FJ`/`FO`)
-  via `VALUES ?celex { "…"^^xsd:string }` (~150–300 ms vs 17–29 s for the title
-  scan). The `^^xsd:string` datatype is required in Virtuoso — plain literals in
-  `VALUES` return 0 rows (probed 2026-12-08). Procedural notices (`CN`/`TN`) are
-  excluded so a later number in a joined case (e.g. `C-594/12`, which has a
-  `62012CN0594` notice but no `CJ` of its own) gets 0 hits and cleanly falls
-  back to the title scan (`62012CJ0293`). Contradictory `court`/prefix filters
-  return empty immediately.
+  the candidate sector-6 CELEX IDs (`CJ`/`CO`/`CC`, `TJ`/`TO`/`TC`, `FJ`/`FO`
+  plus `(01)`–`(05)` multi-document suffixes, and `CP` AG views for `C` under
+  `type='any'`) via `VALUES ?celex { "…"^^xsd:string }` (~100–300 ms vs 17–29 s
+  for the title scan). The `^^xsd:string` datatype is required in Virtuoso —
+  plain literals in `VALUES` return 0 rows (probed 2026-12-08). Procedural
+  notices (`CN`/`TN`) are excluded so a later number in a joined case (e.g.
+  `C-594/12`, which has a `62012CN0594` notice but no `CJ` of its own) gets 0
+  hits and cleanly falls back to the title scan (`62012CJ0293`). Contradictory
+  `court`/prefix filters return empty immediately.
 - **Provision tags live in `owl:Axiom` annotations** (#89): `eurlex_case_law`'s
   `provision` filter reads `annot:reference_to_modified_location` (interprets)
   and `annot:fragment_cited_target` / `annot:fragment_citing_source` (cites)

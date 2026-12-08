@@ -341,6 +341,31 @@ describe('Phase 5 – Live Validation', () => {
     })
     expect(gcOrder.results.map((r) => r.celex)).toContain('62025TO0548')
 
+    // Multi-order case T-201/04: (02) and (03) suffixed orders are returned too.
+    const multiOrder = await client.caseLawQuery({
+      query: 'T-201/04',
+      court: 'any',
+      type: 'any',
+      language: 'ENG',
+      limit: 10,
+    })
+    const multiCelexes = multiOrder.results.map((r) => r.celex)
+    expect(multiCelexes).toContain('62004TJ0201')
+    expect(multiCelexes).toContain('62004TO0201')
+    expect(multiCelexes).toContain('62004TO0201(02)')
+    expect(multiCelexes).toContain('62004TO0201(03)')
+
+    // PPU case C-601/15 PPU: includes AG View (CP / VIEW_AG) under type=any.
+    const ppu = await client.caseLawQuery({
+      query: 'C-601/15 PPU',
+      court: 'any',
+      type: 'any',
+      language: 'ENG',
+      limit: 10,
+    })
+    expect(ppu.results.map((r) => r.celex)).toContain('62015CJ0601')
+    expect(ppu.results.map((r) => r.celex)).toContain('62015CP0601')
+
     // Second number of joined cases C-293/12 & C-594/12: VALUES misses, title scan finds 62012CJ0293.
     const joined = await client.caseLawQuery({
       query: 'C-594/12',
