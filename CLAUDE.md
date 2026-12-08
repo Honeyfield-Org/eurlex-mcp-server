@@ -78,13 +78,14 @@ src/
 ├── types.ts              # ToolResult<T> + per-tool output/param types
 ├── utils.ts              # processContent / stripHtml / parseOutline / sortDedupSlice / toolError / toCallToolResult
 ├── services/
-│   ├── cellarClient.ts   # ALL SPARQL + REST: CellarClient class, withRetry, TTL caches, escapeSparqlString
 │   ├── caseNumber.ts     # Pure: CJEU case-number parser & sector-6 CELEX candidate expansion (#97)
-│   ├── cellarNotice.ts    # Pure parser: typed effect dates (EV/MA) from the Cellar REST object notice
-│   ├── effectDates.ts     # Pure: entry-into-force heuristic + merge of typed notice dates into MetadataResult
-│   ├── identifiers.ts     # Pure (network-free) ELI / OJ-ref → canonical-URI normalization
+│   ├── cellarClient.ts   # ALL SPARQL + REST: CellarClient class, withRetry, TTL caches, escapeSparqlString
+│   ├── cellarNotice.ts   # Pure parser: typed effect dates (EV/MA) from the Cellar REST object notice
+│   ├── effectDates.ts    # Pure: entry-into-force heuristic + merge of typed notice dates into MetadataResult
+│   ├── identifiers.ts    # Pure (network-free) ELI / OJ-ref → canonical-URI normalization
+│   ├── provision.ts      # Pure: provision parser, Cellar code regex, and citing-paragraph parser (#89)
 │   ├── schemaDialectShim.ts # Strips `$schema` (draft-07) from tools/list — workaround for #49, drop with #50
-│   └── ttlCache.ts        # TtlCache: read-only expiry, no timers, caches null ("not found")
+│   └── ttlCache.ts       # TtlCache: read-only expiry, no timers, caches null ("not found")
 ├── schemas/               # One Zod file per tool: input schema (.shape) + output schema
 │   ├── searchSchema.ts    # searchResultSchema is shared by search + eurovoc
 │   ├── fetchSchema.ts     # superRefine XOR (celex/eli/oj_ref); handler re-.parse()s to enforce it
@@ -143,13 +144,15 @@ Follow the schema → tool → client → registration chain:
 ### CellarClient internals
 
 - **Retry** (`withRetry`): retries on network errors (`TypeError`), timeouts
-  (`AbortError`/`TimeoutError`), and HTTP 5xx — **never** 4xx. Backoff delays
-  `[500, 1500]ms` (`RETRY_DELAYS_MS`; `MAX_RETRIES` is derived from its length).
+  (`AbortError`/`TimeoutError`), HTTP 5xx, HTTP 202, and empty Cellar bodies
+  (`EmptyBodyError`) — **never** 4xx. Backoff delays `[500, 1500]ms`
+  (`RETRY_DELAYS_MS`; `MAX_RETRIES` is derived from its length).
 - **Timeout**: 30s per request (`AbortSignal.timeout(REQUEST_TIMEOUT_MS)`); a
   timeout surfaces as an error suggesting the user narrow the query.
 - **TTL caches** (`TtlCache`, expiry checked on read, no timers): EuroVoc labels
-  (24h / 500), consolidated-CELEX lookups (6h / 500), metadata (6h / 200). A
-  legitimate `null` ("not found") **is** cached; errors are never cached.
+  (24h / 500), consolidated-CELEX lookups (6h / 500), metadata (6h / 200), and
+  notice effect dates (6h / 200). A legitimate `null` ("not found") **is**
+  cached; errors are never cached.
 - **`sharedCellarClient`** is the process-wide singleton the tools import.
 
 ## Conventions
@@ -176,7 +179,7 @@ GitHub Actions on push/PR to `main`:
 ### Release Flow
 
 ```
-version-bump PR → merge to main → git tag v1.x.x → push tag
+version-bump PR → merge to main → git tag v2.x.x → push tag
   → GitHub Release + npm publish (OIDC) + Docker build → ECR → gateway deploy (verified)
 ```
 
@@ -354,5 +357,4 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
 - User-facing docs + tool reference: `README.md` (keep in sync with tools).
 - Contributor guide: `CONTRIBUTING.md`.
 - In-repo API/data-model notes: `docs/`.
-- Current state, open items, recent decisions: `HANDOFF.md` (dated snapshot).
 - Cellar SPARQL endpoint: <https://publications.europa.eu/webapi/rdf/sparql>
