@@ -1167,8 +1167,10 @@ export class CellarClient {
 
     if (provision) {
       // All rows, no ORDER BY: caseLawQuery aggregates per ruling and ranks.
-      // ?work is omitted from SELECT DISTINCT so duplicate Cellar works carrying
-      // identical metadata in the requested language collapse server-side (#104).
+      // ?work is omitted from SELECT DISTINCT so duplicate Cellar works with
+      // identical projected values collapse server-side; rows whose titles
+      // differ across sibling works (e.g. in the language of the case) are
+      // merged client-side in rankProvisionMatches (#104).
       return [
         'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
         'PREFIX annot: <http://publications.europa.eu/ontology/annotation#>',
@@ -2018,6 +2020,15 @@ function rankProvisionMatches(
     if (!agg) {
       agg = { entry, relations: new Set(), provisions: new Set(), paras: new Set() };
       byCelex.set(entry.celex, agg);
+    } else if (
+      // Sibling works for the same CELEX can carry slightly different titles in
+      // the language of the case (one with the referring-court clause, one
+      // without). Without ORDER BY, pick deterministically: prefer the fuller
+      // (longer) title, breaking equal-length ties lexicographically (#104).
+      entry.title.length > agg.entry.title.length ||
+      (entry.title.length === agg.entry.title.length && entry.title < agg.entry.title)
+    ) {
+      agg.entry = { ...agg.entry, title: entry.title };
     }
     for (const hit of (b.hits?.value ?? '').split(';')) {
       const [how, prov, paras] = hit.split('|');

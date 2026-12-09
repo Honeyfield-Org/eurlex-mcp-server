@@ -537,6 +537,38 @@ describe('provision filter (#89)', () => {
     )
     expect(result.results[0].provision_match?.provisions).toEqual(['A17'])
   })
+
+  it('PF11 – merging duplicate CELEX rows picks the title deterministically (longer, then lexicographic) (#104)', async () => {
+    const shortRow = {
+      ...ruling('62021CJ0667', '2023-12-21', ['cites|A06P1|N 1']),
+      title: { type: 'literal', value: 'Urteil des Gerichtshofs vom 21. Dezember 2023.' },
+    }
+    const longRow = {
+      ...ruling('62021CJ0667', '2023-12-21', ['cites|A06P1|N 1']),
+      title: {
+        type: 'literal',
+        value: 'Urteil des Gerichtshofs vom 21. Dezember 2023. Vorabentscheidungsersuchen des BAG.',
+      },
+    }
+
+    // Order-independent: longer title wins whether it arrives first or second.
+    mockRows([shortRow, longRow])
+    const r1 = await client.caseLawQuery(params({ related_celex: '32016R0679', provision: '6(1)' }))
+    mockRows([longRow, shortRow])
+    const r2 = await client.caseLawQuery(params({ related_celex: '32016R0679', provision: '6(1)' }))
+    expect(r1.results[0].title).toBe(longRow.title.value)
+    expect(r2.results[0].title).toBe(longRow.title.value)
+
+    // Equal-length tie-break: lexicographically smaller title wins in either order.
+    const tieA = { ...shortRow, title: { type: 'literal', value: 'Case A title' } }
+    const tieB = { ...shortRow, title: { type: 'literal', value: 'Case B title' } }
+    mockRows([tieB, tieA])
+    const r3 = await client.caseLawQuery(params({ related_celex: '32016R0679', provision: '6(1)' }))
+    mockRows([tieA, tieB])
+    const r4 = await client.caseLawQuery(params({ related_celex: '32016R0679', provision: '6(1)' }))
+    expect(r3.results[0].title).toBe('Case A title')
+    expect(r4.results[0].title).toBe('Case A title')
+  })
 })
 
 // ===========================================================================
