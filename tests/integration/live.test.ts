@@ -294,6 +294,27 @@ describe('Phase 5 – Live Validation', () => {
     }
   }, TIMEOUT)
 
+  // CL-LIVE-PROV-2 (#104): C-667/21 (62021CJ0667) has its GDPR Art. 6(1) provision
+  // annotations on a DEU-only duplicate Cellar work while its ENG expression sits on
+  // the 23-language main work. Joining through ?celex keeps it in ENG results.
+  it('CL-LIVE-PROV-2: provision filter includes rulings tagged on a single-language duplicate work (#104)', async () => {
+    const result = await client.caseLawQuery({
+      related_celex: '32016R0679',
+      provision: '6(1)',
+      court: 'any',
+      type: 'JUDG',
+      language: 'ENG',
+      date_from: '2023-01-01',
+      date_to: '2023-12-31',
+      limit: 100,
+    })
+
+    const krankenversicherung = result.results.find((r) => r.celex === '62021CJ0667')
+    expect(krankenversicherung).toBeDefined()
+    expect(krankenversicherung?.ecli).toBe('ECLI:EU:C:2023:1022')
+    expect(krankenversicherung?.provision_match?.provisions.length).toBeGreaterThanOrEqual(1)
+  }, TIMEOUT)
+
   // CL-LIVE-3 (Task 3): title-substring search — "Schrems" finds the Schrems II
   // judgment (62018CJ0311). Exercises the no-ORDER-BY oversample path on sector 6.
   it('CL-LIVE-3: caseLawQuery title search "Schrems" finds Schrems II (62018CJ0311)', async () => {

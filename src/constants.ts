@@ -68,8 +68,8 @@ export const CONSOLIDATED_VERSIONS_LIMIT = 100;
 // "today" is taken in Brussels time when deciding which version applies.
 export const CONSOLIDATION_TIME_ZONE = 'Europe/Brussels';
 
-// Caps for eurlex_case_law with a provision filter (#89). The act-anchored
-// subquery returns one row per ruling (GROUP BY ?work), ranked client-side, so
+// Caps for eurlex_case_law with a provision filter (#89, #104). The act-anchored
+// subquery returns one row per ruling (GROUP BY ?celex), ranked client-side, so
 // it fetches all matches rather than an oversampled top-N. The largest set
 // measured live (2026-12-04): EU trade mark regulation 32009R0207 Art. 8 —
 // 2192 citing works from 3919 annotation rows. The outer query repeats a

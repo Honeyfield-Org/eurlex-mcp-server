@@ -361,12 +361,12 @@ describe('provision filter (#89)', () => {
     mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: rows } }) })
   }
 
-  it('PF1 – anchors a per-ruling subquery on the act and both annotated relations', () => {
+  it('PF1 – anchors a per-CELEX subquery on the act and both annotated relations (#89, #104)', () => {
     const sparql = client.buildCaseLawQuery(
       params({ related_celex: '32016R0679', provision: '17(1)(b)' }),
     )
     expect(sparql).toContain(
-      'SELECT ?work (GROUP_CONCAT(DISTINCT ?hit; separator=";") AS ?hits) WHERE {',
+      'SELECT ?celex (GROUP_CONCAT(DISTINCT ?hit; separator=";") AS ?hits) WHERE {',
     )
     expect(sparql).toContain('?act cdm:resource_legal_id_celex "32016R0679"^^xsd:string .')
     expect(sparql).toContain(
@@ -374,29 +374,40 @@ describe('provision filter (#89)', () => {
     )
     expect(sparql).toContain('(cdm:work_cites_work annot:fragment_cited_target "cites")')
     expect(sparql).toContain(
+      '?ax owl:annotatedTarget ?act ; owl:annotatedProperty ?rel ; owl:annotatedSource ?srcWork ; ?ann ?prov .',
+    )
+    expect(sparql).toContain(
       'FILTER(REGEX(STR(?prov), "^A0*17(PT|P)0*1((SNT|L)[0-9]+)*(PT|L)B([^A-Z]|L[0-9]|PT|SNT|$)"))',
     )
     expect(sparql).toContain('OPTIONAL { ?ax annot:fragment_citing_source ?paras . }')
     expect(sparql).toContain(
       'BIND(CONCAT(?how, "|", STR(?prov), "|", COALESCE(STR(?paras), "")) AS ?hit)',
     )
-    // Only case law counts toward the inner cap.
+    // Only case law counts toward the inner cap, mapped to ?celex so tags sitting on a
+    // single-language duplicate work still join the multilingual work's expression (#104).
+    expect(sparql).toContain('?srcWork cdm:resource_legal_id_sector ?anchorSector .')
     expect(sparql).toContain('FILTER(STR(?anchorSector) = "6")')
-    // Grouped per ruling, with an inner LIMIT that keeps Virtuoso from inlining
+    expect(sparql).toContain('?srcWork cdm:resource_legal_id_celex ?celex .')
+    // Grouped per CELEX, with an inner LIMIT that keeps Virtuoso from inlining
     // the anchor (timeout with type=JUDG).
-    expect(sparql).toMatch(/      \} GROUP BY \?work LIMIT 5000\n    \}/)
+    expect(sparql).toMatch(/      \} GROUP BY \?celex LIMIT 5000\n    \}/)
+    // Outer query joins ?work through ?celex rather than sharing the inner ?srcWork URI.
+    const subqueryMatch = /\{\n      SELECT \?celex[\s\S]*?LIMIT 5000\n    \}/.exec(sparql)
+    expect(subqueryMatch).not.toBeNull()
+    expect(subqueryMatch![0]).not.toContain('?work')
+    expect(sparql).toContain('?work cdm:resource_legal_id_celex ?celex .')
     expect(sparql).toContain('PREFIX annot: <http://publications.europa.eu/ontology/annotation#>')
     expect(sparql).toContain('PREFIX owl: <http://www.w3.org/2002/07/owl#>')
   })
 
-  it('PF2 – replaces the plain interprets anchor, fetches all rows, no ORDER BY', () => {
+  it('PF2 – replaces the plain interprets anchor, fetches all rows without ?work, no ORDER BY', () => {
     const sparql = client.buildCaseLawQuery(
       params({ related_celex: '32016R0679', provision: '17', limit: 5 }),
     )
     expect(sparql).not.toContain('?actCelex')
     expect(sparql).not.toContain('ORDER BY')
     expect(sparql).toMatch(/\nLIMIT 10000$/)
-    expect(sparql).toContain('SELECT DISTINCT ?work ?celex ?ecli ?title ?date ?resType ?hits WHERE {')
+    expect(sparql).toContain('SELECT DISTINCT ?celex ?ecli ?title ?date ?resType ?hits WHERE {')
   })
 
   it('PF3 – the subquery comes before the type/court filters', () => {
@@ -525,6 +536,38 @@ describe('provision filter (#89)', () => {
       params({ related_celex: '32016R0679', provision: '17' }),
     )
     expect(result.results[0].provision_match?.provisions).toEqual(['A17'])
+  })
+
+  it('PF11 – merging duplicate CELEX rows picks the title deterministically (longer, then lexicographic) (#104)', async () => {
+    const shortRow = {
+      ...ruling('62021CJ0667', '2023-12-21', ['cites|A06P1|N 1']),
+      title: { type: 'literal', value: 'Urteil des Gerichtshofs vom 21. Dezember 2023.' },
+    }
+    const longRow = {
+      ...ruling('62021CJ0667', '2023-12-21', ['cites|A06P1|N 1']),
+      title: {
+        type: 'literal',
+        value: 'Urteil des Gerichtshofs vom 21. Dezember 2023. Vorabentscheidungsersuchen des BAG.',
+      },
+    }
+
+    // Order-independent: longer title wins whether it arrives first or second.
+    mockRows([shortRow, longRow])
+    const r1 = await client.caseLawQuery(params({ related_celex: '32016R0679', provision: '6(1)' }))
+    mockRows([longRow, shortRow])
+    const r2 = await client.caseLawQuery(params({ related_celex: '32016R0679', provision: '6(1)' }))
+    expect(r1.results[0].title).toBe(longRow.title.value)
+    expect(r2.results[0].title).toBe(longRow.title.value)
+
+    // Equal-length tie-break: lexicographically smaller title wins in either order.
+    const tieA = { ...shortRow, title: { type: 'literal', value: 'Case A title' } }
+    const tieB = { ...shortRow, title: { type: 'literal', value: 'Case B title' } }
+    mockRows([tieB, tieA])
+    const r3 = await client.caseLawQuery(params({ related_celex: '32016R0679', provision: '6(1)' }))
+    mockRows([tieA, tieB])
+    const r4 = await client.caseLawQuery(params({ related_celex: '32016R0679', provision: '6(1)' }))
+    expect(r3.results[0].title).toBe('Case A title')
+    expect(r4.results[0].title).toBe('Case A title')
   })
 })
 

@@ -1079,9 +1079,14 @@ export class CellarClient {
     // subquery without LIMIT) a constant resource-type (type=JUDG) became the
     // driving pattern and timed out (live 2026-12-04, GDPR Art. 17(1), recital
     // 39); with the inner LIMIT the same query answers in seconds. It groups per
-    // ruling and keeps only sector 6, so its LIMIT counts rulings, not
+    // CELEX and keeps only sector 6, so its LIMIT counts rulings, not
     // annotation rows (EU trade mark regulation Art. 8: 3919 rows, 2192 works —
-    // a row cap silently dropped rulings; fixed after review).
+    // a row cap silently dropped rulings; fixed after review). Grouping on
+    // ?celex rather than ?work (using a separate ?srcWork inside the subquery)
+    // is required because Cellar sometimes stores all provision axioms on a
+    // single-language duplicate work (the language of the case, e.g. DEU-only
+    // for 62021CJ0667) while the 23/24-language expressions sit on a sibling
+    // work with the same CELEX (#104).
     const provision = params.provision ? parseProvision(params.provision) : null;
     if (params.provision && !provision) {
       throw new Error(`Unrecognised provision "${params.provision}".`);
@@ -1092,19 +1097,20 @@ export class CellarClient {
     if (provision && params.related_celex) {
       whereLines.unshift(
         '    {',
-        '      SELECT ?work (GROUP_CONCAT(DISTINCT ?hit; separator=";") AS ?hits) WHERE {',
+        '      SELECT ?celex (GROUP_CONCAT(DISTINCT ?hit; separator=";") AS ?hits) WHERE {',
         '        VALUES (?rel ?ann ?how) {',
         '          (cdm:case-law_interpretes_resource_legal annot:reference_to_modified_location "interprets")',
         '          (cdm:work_cites_work annot:fragment_cited_target "cites")',
         '        }',
         `        ?act cdm:resource_legal_id_celex "${escapeSparqlString(params.related_celex)}"^^xsd:string .`,
-        '        ?ax owl:annotatedTarget ?act ; owl:annotatedProperty ?rel ; owl:annotatedSource ?work ; ?ann ?prov .',
+        '        ?ax owl:annotatedTarget ?act ; owl:annotatedProperty ?rel ; owl:annotatedSource ?srcWork ; ?ann ?prov .',
         `        FILTER(REGEX(STR(?prov), "${escapeSparqlString(provisionRegex(provision))}"))`,
-        '        ?work cdm:resource_legal_id_sector ?anchorSector .',
+        '        ?srcWork cdm:resource_legal_id_sector ?anchorSector .',
         '        FILTER(STR(?anchorSector) = "6")',
+        '        ?srcWork cdm:resource_legal_id_celex ?celex .',
         '        OPTIONAL { ?ax annot:fragment_citing_source ?paras . }',
         '        BIND(CONCAT(?how, "|", STR(?prov), "|", COALESCE(STR(?paras), "")) AS ?hit)',
-        `      } GROUP BY ?work LIMIT ${CASE_LAW_PROVISION_WORK_LIMIT}`,
+        `      } GROUP BY ?celex LIMIT ${CASE_LAW_PROVISION_WORK_LIMIT}`,
         '    }',
       );
     } else if (params.related_celex) {
@@ -1161,13 +1167,17 @@ export class CellarClient {
 
     if (provision) {
       // All rows, no ORDER BY: caseLawQuery aggregates per ruling and ranks.
+      // ?work is omitted from SELECT DISTINCT so duplicate Cellar works with
+      // identical projected values collapse server-side; rows whose titles
+      // differ across sibling works (e.g. in the language of the case) are
+      // merged client-side in rankProvisionMatches (#104).
       return [
         'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
         'PREFIX annot: <http://publications.europa.eu/ontology/annotation#>',
         'PREFIX owl: <http://www.w3.org/2002/07/owl#>',
         'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
         '',
-        'SELECT DISTINCT ?work ?celex ?ecli ?title ?date ?resType ?hits WHERE {',
+        'SELECT DISTINCT ?celex ?ecli ?title ?date ?resType ?hits WHERE {',
         ...whereLines,
         '}',
         `LIMIT ${CASE_LAW_PROVISION_ROW_LIMIT}`,
@@ -2010,6 +2020,15 @@ function rankProvisionMatches(
     if (!agg) {
       agg = { entry, relations: new Set(), provisions: new Set(), paras: new Set() };
       byCelex.set(entry.celex, agg);
+    } else if (
+      // Sibling works for the same CELEX can carry slightly different titles in
+      // the language of the case (one with the referring-court clause, one
+      // without). Without ORDER BY, pick deterministically: prefer the fuller
+      // (longer) title, breaking equal-length ties lexicographically (#104).
+      entry.title.length > agg.entry.title.length ||
+      (entry.title.length === agg.entry.title.length && entry.title < agg.entry.title)
+    ) {
+      agg.entry = { ...agg.entry, title: entry.title };
     }
     for (const hit of (b.hits?.value ?? '').split(';')) {
       const [how, prov, paras] = hit.split('|');
