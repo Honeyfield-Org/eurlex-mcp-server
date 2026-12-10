@@ -1158,6 +1158,10 @@ export class CellarClient {
     // evaluated over the grouped provision subquery (live-verified 2026-12-10
     // on GDPR Art. 6, date_to=2023-06-30: 14 of 18 returned). The provision
     // query already fetches all matching rulings up to its work/row caps.
+    // Trade-off: the outer LIMIT (CASE_LAW_PROVISION_ROW_LIMIT = 10000) now
+    // counts out-of-window rows too; hitting either cap sets `truncated: true`
+    // before date filtering, so nothing is dropped silently (and the largest
+    // known provision set, ~2200 rulings, stays well below the cap).
     if (!provision) {
       if (params.date_from) {
         whereLines.push(`    FILTER(?date >= "${params.date_from}"^^xsd:date)`);
@@ -2047,15 +2051,16 @@ function rankProvisionMatches(
     } else {
       // Sibling works for the same CELEX can carry slightly different titles in
       // the language of the case (one with the referring-court clause, one
-      // without), or omit optional metadata such as date/ecli. Without ORDER BY,
-      // merge deterministically: prefer the fuller (longer) title (breaking
-      // equal-length ties lexicographically, #104), and keep a non-empty date
-      // and ecli whenever any sibling carries one (#107).
+      // without), or omit/vary optional metadata such as date/ecli. Without
+      // ORDER BY, merge deterministically and order-independently: prefer the
+      // fuller (longer) title (breaking equal-length ties lexicographically,
+      // #104), and for date/ecli prefer any non-empty value, breaking ties by
+      // earliest date / lexicographically smallest ECLI (#107).
       const pickTitle =
         entry.title.length > agg.entry.title.length ||
         (entry.title.length === agg.entry.title.length && entry.title < agg.entry.title);
-      const pickDate = !agg.entry.date && entry.date !== '';
-      const pickEcli = !agg.entry.ecli && entry.ecli !== '';
+      const pickDate = entry.date !== '' && (agg.entry.date === '' || entry.date < agg.entry.date);
+      const pickEcli = entry.ecli !== '' && (agg.entry.ecli === '' || entry.ecli < agg.entry.ecli);
       if (pickTitle || pickDate || pickEcli) {
         agg.entry = {
           ...agg.entry,
