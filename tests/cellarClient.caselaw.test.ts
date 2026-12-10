@@ -569,6 +569,157 @@ describe('provision filter (#89)', () => {
     expect(r3.results[0].title).toBe('Case A title')
     expect(r4.results[0].title).toBe('Case A title')
   })
+
+  it('PF12 – provision query omits SPARQL date FILTERs so Virtuoso cannot drop rulings (#107)', () => {
+    const sparql = client.buildCaseLawQuery(
+      params({
+        related_celex: '32016R0679',
+        provision: '6',
+        type: 'JUDG',
+        date_from: '2019-01-01',
+        date_to: '2023-06-30',
+      }),
+    )
+    expect(sparql).toContain('OPTIONAL { ?work cdm:work_date_document ?date . }')
+    expect(sparql).not.toContain('FILTER(?date >=')
+    expect(sparql).not.toContain('FILTER(?date <=')
+  })
+
+  it('PF13 – provision query applies date_from / date_to client-side (inclusive, excludes undated) (#107)', async () => {
+    const rows = [
+      ruling('62017CJ0496', '2019-01-16', ['interprets|A06P1|']),
+      ruling('62021CJ0579', '2023-06-30', ['cites|A06P1|N 1']), // exact upper bound
+      ruling('62021CJ0580', '2023-06-30Z', ['cites|A06P1|N 2 3']), // boundary with tz suffix
+      ruling('62023CJ0001', '2023-07-01', ['interprets|A06P1|']), // outside date_to
+      ruling('62018CJ0001', '2018-12-31', ['cites|A06P1|N 1']), // outside date_from
+      {
+        celex: { type: 'literal', value: '62020CJ9999' },
+        title: { type: 'literal', value: 'Undated ruling' },
+        resType: { type: 'literal', value: 'JUDG' },
+        hits: { type: 'literal', value: 'cites|A06P1|N 5' },
+      },
+    ]
+
+    // date_to only: includes <= 2023-06-30 (4 rulings), excludes 2023-07-01 and undated.
+    // Ranking order among the 4: subject (1 para) newest-first [62021CJ0579, 62018CJ0001],
+    // then subject (0 paras) [62017CJ0496], then discussed [62021CJ0580].
+    mockRows(rows as ReturnType<typeof ruling>[])
+    const toOnly = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '6', date_to: '2023-06-30', limit: 2 }),
+    )
+    expect(toOnly.total_matched).toBe(4)
+    expect(toOnly.total).toBe(2)
+    expect(toOnly.truncated).toBe(false)
+    expect(toOnly.results.map((r) => r.celex)).toEqual(['62021CJ0579', '62018CJ0001'])
+
+    // date_from only: includes >= 2023-06-30, excludes earlier and undated
+    mockRows(rows as ReturnType<typeof ruling>[])
+    const fromOnly = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '6', date_from: '2023-06-30', limit: 50 }),
+    )
+    expect(fromOnly.total_matched).toBe(3)
+    expect(fromOnly.results.map((r) => r.celex).sort()).toEqual([
+      '62021CJ0579',
+      '62021CJ0580',
+      '62023CJ0001',
+    ])
+
+    // Both date_from and date_to
+    mockRows(rows as ReturnType<typeof ruling>[])
+    const window = await client.caseLawQuery(
+      params({
+        related_celex: '32016R0679',
+        provision: '6',
+        date_from: '2019-01-16',
+        date_to: '2023-06-30',
+        limit: 50,
+      }),
+    )
+    expect(window.total_matched).toBe(3)
+    expect(window.results.map((r) => r.celex).sort()).toEqual([
+      '62017CJ0496',
+      '62021CJ0579',
+      '62021CJ0580',
+    ])
+
+    // Without any date filter, undated rulings are still kept
+    mockRows(rows as ReturnType<typeof ruling>[])
+    const unfiltered = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '6', limit: 50 }),
+    )
+    expect(unfiltered.total_matched).toBe(6)
+    expect(unfiltered.results.map((r) => r.celex)).toContain('62020CJ9999')
+  })
+
+  it('PF14 – truncated reflects pre-date-filter cap even when date filtering narrows the result (#107)', async () => {
+    const rows = Array.from({ length: 5000 }, (_, i) =>
+      ruling(
+        `6${String(i).padStart(4, '0')}CJ0001`,
+        i === 0 ? '2023-01-15' : '2025-01-01',
+        ['cites|A06|N 5'],
+      ),
+    )
+    mockRows(rows)
+    const result = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '6', date_to: '2023-06-30' }),
+    )
+    expect(result.total_matched).toBe(1)
+    expect(result.total).toBe(1)
+    expect(result.truncated).toBe(true)
+  })
+
+  it('PF15 – merging duplicate CELEX rows preserves non-empty date/ecli regardless of row order (#107)', async () => {
+    const undated = {
+      celex: { type: 'literal', value: '62021CJ0579' },
+      title: { type: 'literal', value: 'Longer sibling title for 62021CJ0579' },
+      resType: { type: 'literal', value: 'JUDG' },
+      hits: { type: 'literal', value: 'cites|A06P1|N 1' },
+    }
+    const dated = {
+      celex: { type: 'literal', value: '62021CJ0579' },
+      ecli: { type: 'literal', value: 'ECLI:EU:C:2023:501' },
+      title: { type: 'literal', value: 'Short title' },
+      date: { type: 'literal', value: '2023-06-22' },
+      resType: { type: 'literal', value: 'JUDG' },
+      hits: { type: 'literal', value: 'cites|A06P1|N 1' },
+    }
+
+    mockRows([undated, dated] as ReturnType<typeof ruling>[])
+    const r1 = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '6', date_to: '2023-06-30' }),
+    )
+    mockRows([dated, undated] as ReturnType<typeof ruling>[])
+    const r2 = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '6', date_to: '2023-06-30' }),
+    )
+
+    for (const r of [r1, r2]) {
+      expect(r.total_matched).toBe(1)
+      expect(r.results[0].date).toBe('2023-06-22')
+      expect(r.results[0].ecli).toBe('ECLI:EU:C:2023:501')
+      expect(r.results[0].title).toBe('Longer sibling title for 62021CJ0579')
+    }
+
+    // Two distinct non-empty dates / ECLIs also resolve deterministically (earliest date, smallest ECLI).
+    const later = {
+      ...dated,
+      date: { type: 'literal', value: '2023-07-01' },
+      ecli: { type: 'literal', value: 'ECLI:EU:C:2023:502' },
+    }
+    mockRows([later, dated] as ReturnType<typeof ruling>[])
+    const r3 = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '6', date_to: '2023-06-30' }),
+    )
+    mockRows([dated, later] as ReturnType<typeof ruling>[])
+    const r4 = await client.caseLawQuery(
+      params({ related_celex: '32016R0679', provision: '6', date_to: '2023-06-30' }),
+    )
+    for (const r of [r3, r4]) {
+      expect(r.total_matched).toBe(1)
+      expect(r.results[0].date).toBe('2023-06-22')
+      expect(r.results[0].ecli).toBe('ECLI:EU:C:2023:501')
+    }
+  })
 })
 
 // ===========================================================================
