@@ -1152,12 +1152,19 @@ export class CellarClient {
       whereLines.push(`    FILTER(${clauses.join(' || ')})`);
     }
 
-    // Date filters.
-    if (params.date_from) {
-      whereLines.push(`    FILTER(?date >= "${params.date_from}"^^xsd:date)`);
-    }
-    if (params.date_to) {
-      whereLines.push(`    FILTER(?date <= "${params.date_to}"^^xsd:date)`);
+    // Date filters. Omitted from SPARQL for provision queries (#107) and
+    // applied client-side in caseLawQuery() after merging/ranking: Virtuoso
+    // silently drops valid rulings when an outer FILTER(?date <= ...) is
+    // evaluated over the grouped provision subquery (live-verified 2026-12-10
+    // on GDPR Art. 6, date_to=2023-06-30: 14 of 18 returned). The provision
+    // query already fetches all matching rulings up to its work/row caps.
+    if (!provision) {
+      if (params.date_from) {
+        whereLines.push(`    FILTER(?date >= "${params.date_from}"^^xsd:date)`);
+      }
+      if (params.date_to) {
+        whereLines.push(`    FILTER(?date <= "${params.date_to}"^^xsd:date)`);
+      }
     }
 
     const hasNarrowAnchor = Boolean(
@@ -1253,15 +1260,32 @@ export class CellarClient {
 
     if (params.provision) {
       const ranked = rankProvisionMatches(entries, data.results.bindings);
-      const results = ranked.slice(0, params.limit);
+      // Either cap reached BEFORE date filtering: the match list may be
+      // incomplete even if fewer rulings remain inside the date window (#107).
+      const truncated =
+        ranked.length >= CASE_LAW_PROVISION_WORK_LIMIT ||
+        data.results.bindings.length >= CASE_LAW_PROVISION_ROW_LIMIT;
+      // Client-side date filtering for provision queries (#107) — see
+      // buildCaseLawQuery(). Matches SPARQL xsd:date FILTER semantics: undated
+      // rulings are excluded when a date bound is active; bounds are inclusive
+      // on the YYYY-MM-DD date prefix (tolerating optional tz suffixes).
+      const filtered =
+        params.date_from || params.date_to
+          ? ranked.filter((r) => {
+              const dateMatch = /^(\d{4}-\d{2}-\d{2})/.exec(r.date);
+              if (!dateMatch) return false;
+              const day = dateMatch[1];
+              if (params.date_from && day < params.date_from) return false;
+              if (params.date_to && day > params.date_to) return false;
+              return true;
+            })
+          : ranked;
+      const results = filtered.slice(0, params.limit);
       return {
         results,
         total: results.length,
-        total_matched: ranked.length,
-        // Either cap reached: the match list may be incomplete.
-        truncated:
-          ranked.length >= CASE_LAW_PROVISION_WORK_LIMIT ||
-          data.results.bindings.length >= CASE_LAW_PROVISION_ROW_LIMIT,
+        total_matched: filtered.length,
+        truncated,
       };
     }
 
@@ -2020,15 +2044,26 @@ function rankProvisionMatches(
     if (!agg) {
       agg = { entry, relations: new Set(), provisions: new Set(), paras: new Set() };
       byCelex.set(entry.celex, agg);
-    } else if (
+    } else {
       // Sibling works for the same CELEX can carry slightly different titles in
       // the language of the case (one with the referring-court clause, one
-      // without). Without ORDER BY, pick deterministically: prefer the fuller
-      // (longer) title, breaking equal-length ties lexicographically (#104).
-      entry.title.length > agg.entry.title.length ||
-      (entry.title.length === agg.entry.title.length && entry.title < agg.entry.title)
-    ) {
-      agg.entry = { ...agg.entry, title: entry.title };
+      // without), or omit optional metadata such as date/ecli. Without ORDER BY,
+      // merge deterministically: prefer the fuller (longer) title (breaking
+      // equal-length ties lexicographically, #104), and keep a non-empty date
+      // and ecli whenever any sibling carries one (#107).
+      const pickTitle =
+        entry.title.length > agg.entry.title.length ||
+        (entry.title.length === agg.entry.title.length && entry.title < agg.entry.title);
+      const pickDate = !agg.entry.date && entry.date !== '';
+      const pickEcli = !agg.entry.ecli && entry.ecli !== '';
+      if (pickTitle || pickDate || pickEcli) {
+        agg.entry = {
+          ...agg.entry,
+          ...(pickTitle ? { title: entry.title } : {}),
+          ...(pickDate ? { date: entry.date } : {}),
+          ...(pickEcli ? { ecli: entry.ecli } : {}),
+        };
+      }
     }
     for (const hit of (b.hits?.value ?? '').split(';')) {
       const [how, prov, paras] = hit.split('|');

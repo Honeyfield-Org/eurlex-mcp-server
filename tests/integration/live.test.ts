@@ -315,6 +315,32 @@ describe('Phase 5 – Live Validation', () => {
     expect(krankenversicherung?.provision_match?.provisions.length).toBeGreaterThanOrEqual(1)
   }, TIMEOUT)
 
+  // CL-LIVE-PROV-3 (#107): Virtuoso silently dropped valid rulings (62017CJ0496,
+  // 62019CJ0061, 62021CJ0034, 62021CJ0579) when an outer FILTER(?date <= ...)
+  // was evaluated over the grouped provision subquery. Applying date bounds
+  // client-side keeps every in-window ruling.
+  it('CL-LIVE-PROV-3: provision filter with date_to keeps all in-window rulings (#107)', async () => {
+    const result = await client.caseLawQuery({
+      related_celex: '32016R0679',
+      provision: '6',
+      court: 'any',
+      type: 'JUDG',
+      language: 'ENG',
+      date_to: '2023-06-30',
+      limit: 50,
+    })
+
+    const celexes = result.results.map((r) => r.celex)
+    expect(celexes).toContain('62017CJ0496')
+    expect(celexes).toContain('62019CJ0061')
+    expect(celexes).toContain('62021CJ0034')
+    expect(celexes).toContain('62021CJ0579')
+    for (const r of result.results) {
+      expect(r.date).toMatch(/^\d{4}-\d{2}-\d{2}/)
+      expect(r.date.slice(0, 10) <= '2023-06-30').toBe(true)
+    }
+  }, TIMEOUT)
+
   // CL-LIVE-3 (Task 3): title-substring search — "Schrems" finds the Schrems II
   // judgment (62018CJ0311). Exercises the no-ORDER-BY oversample path on sector 6.
   it('CL-LIVE-3: caseLawQuery title search "Schrems" finds Schrems II (62018CJ0311)', async () => {

@@ -352,7 +352,12 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   outer `?work` through `?celex`) is required because Cellar sometimes attaches
   all provision axioms to a single-language duplicate work (the language of the
   case, e.g. DEU-only for `62021CJ0667`) while the multilingual expressions live
-  on a sibling work with the same CELEX (#104). Tags lag about six months and
+  on a sibling work with the same CELEX (#104). For provision queries,
+  `date_from`/`date_to` are applied client-side after merging/ranking rather
+  than via an outer SPARQL `FILTER(?date ...)`: Virtuoso silently drops valid
+  in-window rulings when an outer date filter is evaluated over the grouped
+  subquery (live 2026-12-10, GDPR Art. 6 with `date_to=2023-06-30`: 14 of 18
+  returned; #107). Tags lag about six months and
   Treaty/Charter articles carry none.
 - **NIM titles are member-state-language only** — stored on `cdm:work_title`
   (no per-language expression title) and returned **untranslated**; the
