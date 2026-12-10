@@ -1017,11 +1017,13 @@ export class CellarClient {
 
     const whereLines: string[] = [];
 
-    // Case-number fast-path (#97) and exact celex_id lookup (#108): anchor on
-    // the typed CELEX literal(s) with VALUES at the very top of WHERE so
-    // Virtuoso drives from the (P,O,S) index (~70–300 ms vs 3–29 s for
+    // Case-number fast-path (#97) and exact celex_id / ecli lookups (#108):
+    // anchor on the typed literal(s) with VALUES at the very top of WHERE so
+    // Virtuoso drives from the (P,O,S) index (~60–300 ms vs 3–29 s for
     // FILTER(STR(...)) or title CONTAINS scans). Plain untyped literals return
-    // 0 rows in Virtuoso because resource_legal_id_celex is typed xsd:string.
+    // 0 rows in Virtuoso because resource_legal_id_celex and case-law_ecli are
+    // typed xsd:string. Note: candidateCelexes and params.celex_id are mutually
+    // exclusive (caseLawQuery skips the fast-path when celex_id is given).
     const celexAnchorBound = hasCelexCandidates || Boolean(params.celex_id);
     if (candidateCelexes?.length) {
       const valuesList = candidateCelexes
@@ -1035,6 +1037,16 @@ export class CellarClient {
       whereLines.push(
         `    VALUES ?celex { "${escapeSparqlString(params.celex_id)}"^^xsd:string }`,
         '    ?work cdm:resource_legal_id_celex ?celex .',
+      );
+    }
+
+    // ECLI anchor at top of WHERE when provided (#108; 50k/50k live sample
+    // 2026-12-10). Cellar stores ECLIs in uppercase canonical form; normalize
+    // case-insensitive schema input to uppercase here before it enters SPARQL.
+    if (params.ecli) {
+      whereLines.push(
+        `    VALUES ?ecli { "${escapeSparqlString(params.ecli.toUpperCase())}"^^xsd:string }`,
+        '    ?work cdm:case-law_ecli ?ecli .',
       );
     }
 
@@ -1065,19 +1077,8 @@ export class CellarClient {
       whereLines.push('    ?work cdm:resource_legal_id_celex ?celex .');
     }
 
-    // ECLI: anchor via typed xsd:string VALUES when provided (#108; 50k/50k
-    // live sample 2026-12-10), otherwise fetch it optionally for output.
-    // Cellar stores ECLIs in their uppercase canonical form; the schema accepts
-    // lowercase input for user-friendliness (ECLI_REGEX is case-insensitive), so
-    // normalize to uppercase here — the one spot where the value enters the
-    // query — otherwise a lowercase input would validate but silently match zero
-    // rows.
-    if (params.ecli) {
-      whereLines.push(
-        `    VALUES ?ecli { "${escapeSparqlString(params.ecli.toUpperCase())}"^^xsd:string }`,
-        '    ?work cdm:case-law_ecli ?ecli .',
-      );
-    } else {
+    // When no ECLI anchor was provided, fetch ECLI optionally for output.
+    if (!params.ecli) {
       whereLines.push('    OPTIONAL { ?work cdm:case-law_ecli ?ecli . }');
     }
 
@@ -1608,7 +1609,7 @@ export class CellarClient {
     const runQuery = async (filterToLanguage: boolean): Promise<string | null> => {
       const data = await this.executeSparql<{
         results: { bindings: { concept: { value: string } }[] };
-      }>(buildQuery(filterToLanguage), 'lookup');
+      }>(buildQuery(filterToLanguage));
       const bindings = data.results.bindings;
       return bindings.length > 0 ? bindings[0].concept.value : null;
     };

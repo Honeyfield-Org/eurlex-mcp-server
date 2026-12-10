@@ -271,6 +271,21 @@ describe('Phase 5 – Live Validation', () => {
     expect(first.eurlex_url).toContain('CELEX:62012CJ0131')
   }, TIMEOUT)
 
+  // CL-LIVE-1b (#108): exact celex_id lookup via typed VALUES ?celex at top of WHERE.
+  it('CL-LIVE-1b: caseLawQuery by celex_id finds Google Spain (62012CJ0131) (#108)', async () => {
+    const result = await client.caseLawQuery({
+      celex_id: '62012CJ0131',
+      court: 'any',
+      type: 'any',
+      language: 'ENG',
+      limit: 10,
+    })
+
+    expect(result.total).toBe(1)
+    expect(result.results[0].celex).toBe('62012CJ0131')
+    expect(result.results[0].ecli).toBe('ECLI:EU:C:2014:317')
+  }, TIMEOUT)
+
   // CL-LIVE-2 (Task 3): related_celex — case law interpreting the GDPR
   // (32016R0679) via cdm:case-law_interpretes_resource_legal. Result set is real
   // and non-trivial; every hit is a sector-6 ruling with an ECLI.

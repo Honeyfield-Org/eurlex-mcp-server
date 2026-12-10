@@ -41,10 +41,13 @@ describe('buildCaseLawQuery()', () => {
     expect(sparql).toContain('ORDER BY DESC(?date)')
   })
 
-  it('CL4 – ecli anchor: typed VALUES ECLI lookup and ORDER BY', () => {
+  it('CL4 – ecli anchor: typed VALUES ECLI lookup at top and ORDER BY', () => {
     const sparql = client.buildCaseLawQuery(params({ ecli: 'ECLI:EU:C:2014:317' }))
     expect(sparql).toContain('VALUES ?ecli { "ECLI:EU:C:2014:317"^^xsd:string }')
     expect(sparql).toContain('?work cdm:case-law_ecli ?ecli .')
+    expect(sparql.indexOf('VALUES ?ecli')).toBeLessThan(
+      sparql.indexOf('cdm:work_has_resource-type'),
+    )
     expect(sparql).not.toContain('FILTER(STR(?ecli)')
     expect(sparql).toContain('ORDER BY DESC(?date)')
   })
