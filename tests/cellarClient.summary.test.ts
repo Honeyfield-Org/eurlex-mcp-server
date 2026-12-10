@@ -34,9 +34,11 @@ function sumRow(
 describe('buildSummaryQuery()', () => {
   const client = new CellarClient()
 
-  it('BSQ1 – anchors on the act CELEX and the precise LEGISSUM relation', () => {
+  it('BSQ1 – anchors on the act CELEX via typed literal and the precise LEGISSUM relation', () => {
     const sparql = client.buildSummaryQuery('32016R0679', 'DEU')
-    expect(sparql).toContain('FILTER(STR(?celexVal) = "32016R0679")')
+    expect(sparql).toContain('PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>')
+    expect(sparql).toContain('?act cdm:resource_legal_id_celex "32016R0679"^^xsd:string .')
+    expect(sparql).not.toContain('FILTER(STR(')
     expect(sparql).toContain('cdm:summary_legislation_eu_summarizes_resource_legal ?act')
   })
 

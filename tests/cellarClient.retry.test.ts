@@ -103,6 +103,22 @@ describe('executeSparql() retry', () => {
     expect(mockFetch).toHaveBeenCalledTimes(3)
     expect(delayFn).toHaveBeenCalledTimes(2)
   })
+
+  it('uses a retry hint (not "narrow the search") when a single-act lookup times out (#108)', async () => {
+    const { client, delayFn } = makeClientWithFakeDelay()
+    const timeoutError = new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    mockFetch.mockRejectedValue(timeoutError)
+
+    const err = await client.metadataQuery('32016R0679', 'ENG').catch((e: Error) => e)
+    expect(err).toBeInstanceOf(Error)
+    const msg = (err as Error).message
+    expect(msg).toMatch(/SPARQL query timed out after 30s \(after 2 retries\)\./)
+    expect(msg).toMatch(/did not respond in time.*retry/i)
+    expect(msg).not.toMatch(/narrow the search/i)
+
+    expect(mockFetch).toHaveBeenCalledTimes(3)
+    expect(delayFn).toHaveBeenCalledTimes(2)
+  })
 })
 
 // ===========================================================================

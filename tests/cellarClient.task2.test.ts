@@ -246,8 +246,10 @@ describe('findConsolidatedCelex() – anchored lookup', () => {
 
     const body = sparqlBody(0)
     // A REGEX over every CELEX literal in Cellar times out live (2026-12-03);
-    // the query must start from the base act's exact CELEX instead.
-    expect(body).toContain('FILTER(STR(?baseCelex) = "32024R1689")')
+    // the query must start from the base act's exact typed CELEX literal instead.
+    expect(body).toContain('PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>')
+    expect(body).toContain('?base cdm:resource_legal_id_celex "32024R1689"^^xsd:string .')
+    expect(body).not.toContain('FILTER(STR(?baseCelex)')
     expect(body).toContain('?cons cdm:act_consolidated_consolidates_resource_legal ?base .')
     expect(body).toContain('FILTER(STRSTARTS(STR(?celex), "02024R1689"))')
     expect(body).not.toContain('REGEX')
@@ -265,7 +267,7 @@ describe('findConsolidatedCelex() – anchored lookup', () => {
     const client = new CellarClient()
     await client.findConsolidatedCelex('reg', 2016, 679)
 
-    expect(sparqlBody(0)).toContain('FILTER(STR(?baseCelex) = "32016R0679")')
+    expect(sparqlBody(0)).toContain('?base cdm:resource_legal_id_celex "32016R0679"^^xsd:string .')
     expect(sparqlBody(0)).toContain('FILTER(STRSTARTS(STR(?celex), "02016R0679"))')
   })
 

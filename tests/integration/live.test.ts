@@ -83,6 +83,26 @@ describe('Phase 5 – Live Validation', () => {
     expect(result.eurlex_url).toContain('32024R1689')
   }, TIMEOUT)
 
+  // M-LIVE-2 (#108): GDPR and DSA timed out under FILTER(STR(?celexVal) = "...");
+  // with a typed xsd:string anchor both resolve in ~1s with full metadata.
+  it('M-LIVE-2: metadataQuery resolves GDPR (32016R0679) and DSA (32022R2065) reliably (#108)', async () => {
+    const gdpr = await client.metadataQuery('32016R0679', 'ENG')
+    expect(gdpr.celex_id).toBe('32016R0679')
+    expect(gdpr.date_document).toBe('2016-04-27')
+    expect(gdpr.in_force).toBe(true)
+    expect(gdpr.authors.length).toBeGreaterThan(0)
+    expect(gdpr.eurovoc_concepts.length).toBeGreaterThan(0)
+    expect(gdpr.legal_basis.length).toBeGreaterThan(0)
+
+    const dsa = await client.metadataQuery('32022R2065', 'ENG')
+    expect(dsa.celex_id).toBe('32022R2065')
+    expect(dsa.date_document).toBe('2022-10-19')
+    expect(dsa.in_force).toBe(true)
+    expect(dsa.authors.length).toBeGreaterThan(0)
+    expect(dsa.eurovoc_concepts.length).toBeGreaterThan(0)
+    expect(dsa.legal_basis.length).toBeGreaterThan(0)
+  }, TIMEOUT)
+
   // C-LIVE-1: Citations for DSGVO (use ENG — more related acts have English titles)
   it('C-LIVE-1: citationsQuery returns citations for DSGVO (32016R0679)', async () => {
     const result = await client.citationsQuery('32016R0679', 'ENG', 'both', 50)

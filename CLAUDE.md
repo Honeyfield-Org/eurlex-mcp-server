@@ -289,6 +289,14 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
 - **SPARQL latency**: typically 2–10s; broad single-word title searches are
   slower and can hit the 30s server timeout — narrow with `resource_type` or
   `date_from`/`date_to`.
+- **Exact identifier anchors must be typed literals** (#108): Cellar stores
+  `cdm:resource_legal_id_celex` and `cdm:case-law_ecli` as `xsd:string`, and
+  `cdm:resource_legal_eli` as `xsd:anyURI` (all verified 50k/50k live on
+  2026-12-10). Plain untyped literals return 0 rows in Virtuoso, while
+  `FILTER(STR(?x) = "…")` defeats the `(P,O,S)` index and causes >30s timeouts
+  (e.g. `eurlex_metadata` on GDPR/DSA) or 10–45× slowdowns on citations,
+  transposition, and case law. Always match exact CELEX/ECLI/ELI anchors
+  directly as `"…"^^xsd:string` / `"…"^^xsd:anyURI` (or typed `VALUES`).
 - **Title search is substring, not tokenized full-text** — for "documents about
   X" where X may not be in the title, use `eurlex_by_eurovoc`.
 - **CELEX sectors this server touches**: `3` = secondary legislation,
