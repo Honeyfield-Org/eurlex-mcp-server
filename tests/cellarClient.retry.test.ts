@@ -103,6 +103,44 @@ describe('executeSparql() retry', () => {
     expect(mockFetch).toHaveBeenCalledTimes(3)
     expect(delayFn).toHaveBeenCalledTimes(2)
   })
+
+  it('uses a retry hint (not "narrow the search") when a single-act lookup times out (#108)', async () => {
+    const { client, delayFn } = makeClientWithFakeDelay()
+    const timeoutError = new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    mockFetch.mockRejectedValue(timeoutError)
+
+    const err = await client.metadataQuery('32016R0679', 'ENG').catch((e: Error) => e)
+    expect(err).toBeInstanceOf(Error)
+    const msg = (err as Error).message
+    expect(msg).toMatch(/SPARQL query timed out after 30s \(after 2 retries\)\./)
+    expect(msg).toMatch(/did not respond in time.*retry/i)
+    expect(msg).not.toMatch(/narrow the search/i)
+
+    expect(mockFetch).toHaveBeenCalledTimes(3)
+    expect(delayFn).toHaveBeenCalledTimes(2)
+  })
+
+  it('picks lookup vs search timeout hint in caseLawQuery based on anchor (#108)', async () => {
+    const timeoutError = new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+
+    // Single-ruling celex_id lookup -> retry hint (not "narrow the search")
+    const { client: c1 } = makeClientWithFakeDelay()
+    mockFetch.mockRejectedValue(timeoutError)
+    const errLookup = await c1
+      .caseLawQuery({ celex_id: '62012CJ0131', court: 'any', type: 'any', language: 'ENG', limit: 10 })
+      .catch((e: Error) => e)
+    expect((errLookup as Error).message).toMatch(/did not respond in time.*retry/i)
+    expect((errLookup as Error).message).not.toMatch(/narrow the search/i)
+
+    // Broader related_celex search -> narrow-the-search hint
+    mockFetch.mockReset()
+    const { client: c2 } = makeClientWithFakeDelay()
+    mockFetch.mockRejectedValue(timeoutError)
+    const errSearch = await c2
+      .caseLawQuery({ related_celex: '32016R0679', court: 'any', type: 'any', language: 'ENG', limit: 10 })
+      .catch((e: Error) => e)
+    expect((errSearch as Error).message).toMatch(/narrow the search/i)
+  })
 })
 
 // ===========================================================================

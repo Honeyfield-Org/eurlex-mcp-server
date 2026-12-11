@@ -382,7 +382,10 @@ export class CellarClient {
     }
   }
 
-  private async executeSparql<T>(sparql: string): Promise<T> {
+  private async executeSparql<T>(
+    sparql: string,
+    queryKind: 'search' | 'lookup' = 'search',
+  ): Promise<T> {
     try {
       return await this.withRetry(async () => {
         const response = await fetch(SPARQL_ENDPOINT, {
@@ -402,9 +405,12 @@ export class CellarClient {
     } catch (error) {
       if (isTimeoutError(error)) {
         const seconds = Math.round(REQUEST_TIMEOUT_MS / 1000);
+        const hint =
+          queryKind === 'lookup'
+            ? 'The Cellar SPARQL endpoint did not respond in time — please retry in a moment.'
+            : 'The Cellar endpoint is slow for broad queries — narrow the search with resource_type, date_from/date_to, or a more specific query.';
         throw new Error(
-          `SPARQL query timed out after ${seconds}s (after ${MAX_RETRIES} retries). ` +
-            'The Cellar endpoint is slow for broad queries — narrow the search with resource_type, date_from/date_to, or a more specific query.',
+          `SPARQL query timed out after ${seconds}s (after ${MAX_RETRIES} retries). ${hint}`,
           { cause: error },
         );
       }
@@ -698,8 +704,11 @@ export class CellarClient {
       '  (GROUP_CONCAT(DISTINCT ?dirCode; separator="|||") AS ?dirCodes)',
       '  (GROUP_CONCAT(DISTINCT ?basisCelex; separator="|||") AS ?legalBases)',
       'WHERE {',
-      `  ?work cdm:resource_legal_id_celex ?celexVal .`,
-      `  FILTER(STR(?celexVal) = "${escapeSparqlString(celexId)}")`,
+      // Exact typed xsd:string literal (#108): Cellar stores CELEX IDs as
+      // xsd:string (50k/50k live sample, 2026-12-10). FILTER(STR(?celexVal) = …)
+      // defeats Virtuoso's (P,O,S) index lookup and caused >30s timeouts on
+      // GDPR/DSA/etc.; matching the typed literal directly answers in <1s.
+      `  ?work cdm:resource_legal_id_celex "${escapeSparqlString(celexId)}"^^xsd:string .`,
       `  ?expr cdm:expression_belongs_to_work ?work .`,
       `  ?expr cdm:expression_uses_language <http://publications.europa.eu/resource/authority/language/${lang}> .`,
       `  ?expr cdm:expression_title ?titleRaw .`,
@@ -763,7 +772,7 @@ export class CellarClient {
 
     const sparql = this.buildMetadataQuery(celexId, language);
 
-    const data = await this.executeSparql<MetadataSparqlResponse>(sparql);
+    const data = await this.executeSparql<MetadataSparqlResponse>(sparql, 'lookup');
 
     if (data.results.bindings.length === 0) {
       throw new Error(`No metadata found for CELEX: ${celexId}`);
@@ -836,8 +845,8 @@ export class CellarClient {
     const lang = language;
     const escaped = escapeSparqlString(celexId);
 
-    // Use FILTER(STR(...)) for CELEX matching — literals may be typed as xsd:string
-    const sourceFilter = `    ?sourceWork cdm:resource_legal_id_celex ?srcCelex .\n    FILTER(STR(?srcCelex) = "${escaped}")`;
+    // Exact typed xsd:string literal so Virtuoso uses the CELEX index (#108).
+    const sourceFilter = `    ?sourceWork cdm:resource_legal_id_celex "${escaped}"^^xsd:string .`;
 
     const citesBlock = [
       '  {',
@@ -885,6 +894,7 @@ export class CellarClient {
 
     return [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+      'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
       '',
       'SELECT DISTINCT ?celex ?title ?date ?resType ?rel WHERE {',
       body,
@@ -912,7 +922,7 @@ export class CellarClient {
   ): Promise<CitationEntry[]> {
     const httpLang = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
     const sparql = this.buildCitationsQuery(celexId, language, direction, limit);
-    const data = await this.executeSparql<CitationsSparqlResponse>(sparql);
+    const data = await this.executeSparql<CitationsSparqlResponse>(sparql, 'lookup');
 
     return data.results.bindings.map((b) => {
       const rel = b.rel.value;
@@ -1007,13 +1017,14 @@ export class CellarClient {
 
     const whereLines: string[] = [];
 
-    // Case-number fast-path (#97): anchor on the candidate CELEX IDs with a
-    // typed VALUES block at the very top of WHERE so Virtuoso drives from it
-    // (~100–300 ms vs 17–29 s for the title CONTAINS scan). Plain untyped
-    // literals return 0 rows in Virtuoso because resource_legal_id_celex is
-    // typed xsd:string (probed live 2026-12-08). Candidate IDs are built
-    // internally from validated numbers/codes; escapeSparqlString is kept as
-    // defense-in-depth for direct callers.
+    // Case-number fast-path (#97) and exact celex_id / ecli lookups (#108):
+    // anchor on the typed literal(s) with VALUES at the very top of WHERE so
+    // Virtuoso drives from the (P,O,S) index (~60–300 ms vs 3–29 s for
+    // FILTER(STR(...)) or title CONTAINS scans). Plain untyped literals return
+    // 0 rows in Virtuoso because resource_legal_id_celex and case-law_ecli are
+    // typed xsd:string. Note: candidateCelexes and params.celex_id are mutually
+    // exclusive (caseLawQuery skips the fast-path when celex_id is given).
+    const celexAnchorBound = hasCelexCandidates || Boolean(params.celex_id);
     if (candidateCelexes?.length) {
       const valuesList = candidateCelexes
         .map((id) => `"${escapeSparqlString(id)}"^^xsd:string`)
@@ -1021,6 +1032,21 @@ export class CellarClient {
       whereLines.push(
         `    VALUES ?celex { ${valuesList} }`,
         '    ?work cdm:resource_legal_id_celex ?celex .',
+      );
+    } else if (params.celex_id) {
+      whereLines.push(
+        `    VALUES ?celex { "${escapeSparqlString(params.celex_id)}"^^xsd:string }`,
+        '    ?work cdm:resource_legal_id_celex ?celex .',
+      );
+    }
+
+    // ECLI anchor at top of WHERE when provided (#108; 50k/50k live sample
+    // 2026-12-10). Cellar stores ECLIs in uppercase canonical form; normalize
+    // case-insensitive schema input to uppercase here before it enters SPARQL.
+    if (params.ecli) {
+      whereLines.push(
+        `    VALUES ?ecli { "${escapeSparqlString(params.ecli.toUpperCase())}"^^xsd:string }`,
+        '    ?work cdm:case-law_ecli ?ecli .',
       );
     }
 
@@ -1047,25 +1073,12 @@ export class CellarClient {
     );
 
     // CELEX identifier (always selected; already bound above in VALUES mode).
-    if (!hasCelexCandidates) {
+    if (!celexAnchorBound) {
       whereLines.push('    ?work cdm:resource_legal_id_celex ?celex .');
     }
-    if (params.celex_id) {
-      whereLines.push(`    FILTER(STR(?celex) = "${escapeSparqlString(params.celex_id)}")`);
-    }
 
-    // ECLI: anchor on it when provided, otherwise fetch it optionally for output.
-    // Cellar stores ECLIs in their uppercase canonical form; the schema accepts
-    // lowercase input for user-friendliness (ECLI_REGEX is case-insensitive), so
-    // normalize to uppercase here — the one spot where the value enters the
-    // query — otherwise a lowercase input would validate but silently match zero
-    // rows.
-    if (params.ecli) {
-      whereLines.push(
-        '    ?work cdm:case-law_ecli ?ecli .',
-        `    FILTER(STR(?ecli) = "${escapeSparqlString(params.ecli.toUpperCase())}")`,
-      );
-    } else {
+    // When no ECLI anchor was provided, fetch ECLI optionally for output.
+    if (!params.ecli) {
       whereLines.push('    OPTIONAL { ?work cdm:case-law_ecli ?ecli . }');
     }
 
@@ -1114,10 +1127,9 @@ export class CellarClient {
         '    }',
       );
     } else if (params.related_celex) {
-      // Case law interpreting a given legal act.
+      // Case law interpreting a given legal act (typed xsd:string anchor, #108).
       whereLines.push(
-        '    ?act cdm:resource_legal_id_celex ?actCelex .',
-        `    FILTER(STR(?actCelex) = "${escapeSparqlString(params.related_celex)}")`,
+        `    ?act cdm:resource_legal_id_celex "${escapeSparqlString(params.related_celex)}"^^xsd:string .`,
         '    ?work cdm:case-law_interpretes_resource_legal ?act .',
       );
     }
@@ -1240,7 +1252,7 @@ export class CellarClient {
         return { results: [], total: 0 };
       }
       const fastSparql = this.buildCaseLawQuery(params, candidates);
-      const fastData = await this.executeSparql<CaseLawSparqlResponse>(fastSparql);
+      const fastData = await this.executeSparql<CaseLawSparqlResponse>(fastSparql, 'lookup');
       if (fastData.results.bindings.length > 0) {
         data = fastData;
       }
@@ -1248,7 +1260,8 @@ export class CellarClient {
 
     if (!data) {
       const sparql = this.buildCaseLawQuery(params);
-      data = await this.executeSparql<CaseLawSparqlResponse>(sparql);
+      const kind = params.celex_id || params.ecli ? 'lookup' : 'search';
+      data = await this.executeSparql<CaseLawSparqlResponse>(sparql, kind);
     }
 
     const httpLang = LANGUAGE_ISO_MAP[params.language] ?? DEFAULT_ISO;
@@ -1332,8 +1345,7 @@ export class CellarClient {
     const nimCelexRegex = `^${escapeRegexMetachars(nimPrefix)}[A-Z]{3}_`;
 
     const lines = [
-      '    ?dir cdm:resource_legal_id_celex ?dirCelex .',
-      `    FILTER(STR(?dirCelex) = "${escapedCelex}")`,
+      `    ?dir cdm:resource_legal_id_celex "${escapedCelex}"^^xsd:string .`,
       '    ?nim cdm:measure_national_implementing_implements_resource_legal ?dir .',
       '    ?nim cdm:resource_legal_id_celex ?celex .',
       `    FILTER(REGEX(STR(?celex), "${escapeSparqlString(nimCelexRegex)}"))`,
@@ -1370,6 +1382,7 @@ export class CellarClient {
   buildTranspositionQuery(params: TranspositionQueryParams): string {
     return [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+      'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
       '',
       'SELECT DISTINCT ?celex ?cc ?title ?date WHERE {',
       ...this.transpositionWhereLines(params),
@@ -1383,6 +1396,7 @@ export class CellarClient {
   private buildTranspositionCountQuery(params: TranspositionQueryParams): string {
     return [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+      'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
       '',
       'SELECT (COUNT(DISTINCT ?celex) AS ?n) WHERE {',
       ...this.transpositionWhereLines(params),
@@ -1406,8 +1420,11 @@ export class CellarClient {
    */
   async transpositionQuery(params: TranspositionQueryParams): Promise<TranspositionResult> {
     const [dataResult, countResult] = await Promise.allSettled([
-      this.executeSparql<TranspositionSparqlResponse>(this.buildTranspositionQuery(params)),
-      this.executeSparql<CountSparqlResponse>(this.buildTranspositionCountQuery(params)),
+      this.executeSparql<TranspositionSparqlResponse>(
+        this.buildTranspositionQuery(params),
+        'lookup',
+      ),
+      this.executeSparql<CountSparqlResponse>(this.buildTranspositionCountQuery(params), 'lookup'),
     ]);
 
     if (dataResult.status === 'rejected') {
@@ -1466,10 +1483,10 @@ export class CellarClient {
 
     return [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+      'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
       '',
       'SELECT DISTINCT ?summary ?legissumId ?date ?obsolete ?title WHERE {',
-      '  ?act cdm:resource_legal_id_celex ?celexVal .',
-      `  FILTER(STR(?celexVal) = "${escaped}")`,
+      `  ?act cdm:resource_legal_id_celex "${escaped}"^^xsd:string .`,
       '  ?summary cdm:summary_legislation_eu_summarizes_resource_legal ?act .',
       '  OPTIONAL { ?summary cdm:summary_legislation_eu_id_legissum ?legissumId . }',
       '  OPTIONAL { ?summary cdm:work_date_document ?date . }',
@@ -1492,7 +1509,7 @@ export class CellarClient {
    */
   async findSummaries(celexId: string, language: string): Promise<SummaryMeta[]> {
     const sparql = this.buildSummaryQuery(celexId, language);
-    const data = await this.executeSparql<SummarySparqlResponse>(sparql);
+    const data = await this.executeSparql<SummarySparqlResponse>(sparql, 'lookup');
 
     return data.results.bindings.map((b) => ({
       uri: b.summary.value,
@@ -1727,9 +1744,9 @@ export class CellarClient {
   /**
    * Resolves an ELI (full URL or short `type/year/number`) to its CELEX ID via
    * SPARQL. ELI is stored as the typed literal `cdm:resource_legal_eli`
-   * (xsd:anyURI) — matched with FILTER(STR(...)) exactly as the metadata/citations
-   * queries match CELEX literals. Probed 2026-07-05: GDPR ELI resolves to
-   * 32016R0679, AI Act ELI to 32024R1689.
+   * (xsd:anyURI) — matched directly as a typed literal so Virtuoso uses the
+   * index (#108). Probed 2026-07-05: GDPR ELI resolves to 32016R0679, AI Act
+   * ELI to 32024R1689.
    *
    * @throws with example ELI formats when the ELI is malformed or unresolvable.
    */
@@ -1738,9 +1755,10 @@ export class CellarClient {
 
     const sparql = [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+      'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
       'SELECT ?celex WHERE {',
-      '  ?work cdm:resource_legal_eli ?eli .',
-      `  FILTER(STR(?eli) = "${escapeSparqlString(canonical)}")`,
+      // Exact typed xsd:anyURI literal (50k/50k live sample, 2026-12-10; #108).
+      `  ?work cdm:resource_legal_eli "${escapeSparqlString(canonical)}"^^xsd:anyURI .`,
       '  ?work cdm:resource_legal_id_celex ?celex .',
       '}',
       'LIMIT 1',
@@ -1748,7 +1766,7 @@ export class CellarClient {
 
     const data = await this.executeSparql<{
       results: { bindings: { celex: { value: string } }[] };
-    }>(sparql);
+    }>(sparql, 'lookup');
 
     const bindings = data.results.bindings;
     if (bindings.length === 0) {
@@ -1795,7 +1813,7 @@ export class CellarClient {
 
     const data = await this.executeSparql<{
       results: { bindings: { celex: { value: string } }[] };
-    }>(sparql);
+    }>(sparql, 'lookup');
 
     const bindings = data.results.bindings;
     if (bindings.length === 0) {
@@ -1842,11 +1860,11 @@ export class CellarClient {
     // (not user-controlled free text), so no escaping is required.
     const sparql = [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+      'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
       // No SELECT DISTINCT (it slowed the old REGEX scan); duplicates are
       // collapsed client-side below.
       `SELECT ?celex WHERE {`,
-      `  ?base cdm:resource_legal_id_celex ?baseCelex .`,
-      `  FILTER(STR(?baseCelex) = "${baseCelex}")`,
+      `  ?base cdm:resource_legal_id_celex "${baseCelex}"^^xsd:string .`,
       `  ?cons cdm:act_consolidated_consolidates_resource_legal ?base .`,
       `  ?cons cdm:resource_legal_id_celex ?celex .`,
       `  FILTER(STRSTARTS(STR(?celex), "${celexBody}"))`,
@@ -1859,7 +1877,7 @@ export class CellarClient {
 
     const data = await this.executeSparql<{
       results: { bindings: { celex: { value: string } }[] };
-    }>(sparql);
+    }>(sparql, 'lookup');
     // STRSTARTS alone would also admit a longer document number (0679 →
     // 06791): keep only the bare body or the body plus a "-YYYYMMDD" date.
     // Dedup and re-sort client-side so the newest-first invariant does not

@@ -42,10 +42,12 @@ function mockResultsAndCount(rows: unknown[], total: number) {
 describe('buildTranspositionQuery()', () => {
   const client = new CellarClient()
 
-  it('T1 – anchors on the directive CELEX via the implements relation', () => {
+  it('T1 – anchors on the directive CELEX via typed literal and implements relation', () => {
     const sparql = client.buildTranspositionQuery(params())
+    expect(sparql).toContain('PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>')
     expect(sparql).toContain('cdm:measure_national_implementing_implements_resource_legal ?dir')
-    expect(sparql).toContain('FILTER(STR(?dirCelex) = "32022L2555")')
+    expect(sparql).toContain('?dir cdm:resource_legal_id_celex "32022L2555"^^xsd:string .')
+    expect(sparql).not.toContain('FILTER(STR(?dirCelex)')
   })
 
   it('T2 – ties each NIM CELEX to this directive via an anchored regex on the derived sector-7 prefix', () => {
@@ -58,7 +60,7 @@ describe('buildTranspositionQuery()', () => {
   it('T3 – derives the prefix from the actual directive, not a hardcoded one', () => {
     const sparql = client.buildTranspositionQuery(params({ celex_id: '31995L0046' }))
     expect(sparql).toContain('FILTER(REGEX(STR(?celex), "^71995L0046[A-Z]{3}_"))')
-    expect(sparql).toContain('FILTER(STR(?dirCelex) = "31995L0046")')
+    expect(sparql).toContain('?dir cdm:resource_legal_id_celex "31995L0046"^^xsd:string .')
   })
 
   it('T2b – anchored regex rejects a superstring directive body (2555 vs 25551)', () => {

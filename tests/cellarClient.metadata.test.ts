@@ -21,11 +21,10 @@ describe('CellarClient – Metadata', () => {
   // buildMetadataQuery()
   // =========================================================================
   describe('buildMetadataQuery()', () => {
-    it('M4 – query contains CELEX filter (resource_legal_id_celex with FILTER)', () => {
+    it('M4 – query matches CELEX via a typed xsd:string literal (index lookup, no FILTER(STR(...))) (#108)', () => {
       const sparql = client.buildMetadataQuery('32021R0694', 'DEU')
-      expect(sparql).toContain('resource_legal_id_celex')
-      expect(sparql).toContain('32021R0694')
-      expect(sparql).toContain('FILTER(STR(?celexVal)')
+      expect(sparql).toContain('?work cdm:resource_legal_id_celex "32021R0694"^^xsd:string .')
+      expect(sparql).not.toContain('FILTER(STR(')
     })
 
     it('M5 – query contains all CDM properties', () => {

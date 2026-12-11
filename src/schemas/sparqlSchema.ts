@@ -22,8 +22,8 @@ export const sparqlSchema = z
           'a top-level LIMIT above 100 is rejected. Uses the CDM ontology — call the eurlex_guide ' +
           'tool for the property cheat sheet. Example: ' +
           'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#> ' +
-          'SELECT ?celex WHERE { ?w cdm:resource_legal_id_celex ?celex . ' +
-          'FILTER(STR(?celex) = "32016R0679") } LIMIT 1',
+          'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> ' +
+          'SELECT ?w WHERE { ?w cdm:resource_legal_id_celex "32016R0679"^^xsd:string . } LIMIT 1',
       ),
   })
   .strict();

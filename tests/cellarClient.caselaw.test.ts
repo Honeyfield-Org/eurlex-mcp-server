@@ -30,16 +30,25 @@ describe('buildCaseLawQuery()', () => {
     expect(sparql).toContain('LIMIT 30') // 10 * 3
   })
 
-  it('CL3 – celex_id anchor: exact CELEX filter and ORDER BY (small result set)', () => {
+  it('CL3 – celex_id anchor: typed VALUES CELEX lookup at top and ORDER BY (small result set)', () => {
     const sparql = client.buildCaseLawQuery(params({ celex_id: '62012CJ0131' }))
-    expect(sparql).toContain('FILTER(STR(?celex) = "62012CJ0131")')
+    expect(sparql).toContain('VALUES ?celex { "62012CJ0131"^^xsd:string }')
+    expect(sparql).toContain('?work cdm:resource_legal_id_celex ?celex .')
+    expect(sparql.indexOf('VALUES ?celex')).toBeLessThan(
+      sparql.indexOf('cdm:work_has_resource-type'),
+    )
+    expect(sparql).not.toContain('FILTER(STR(?celex)')
     expect(sparql).toContain('ORDER BY DESC(?date)')
   })
 
-  it('CL4 – ecli anchor: filters case-law_ecli and orders', () => {
+  it('CL4 – ecli anchor: typed VALUES ECLI lookup at top and ORDER BY', () => {
     const sparql = client.buildCaseLawQuery(params({ ecli: 'ECLI:EU:C:2014:317' }))
-    expect(sparql).toContain('cdm:case-law_ecli ?ecli')
-    expect(sparql).toContain('FILTER(STR(?ecli) = "ECLI:EU:C:2014:317")')
+    expect(sparql).toContain('VALUES ?ecli { "ECLI:EU:C:2014:317"^^xsd:string }')
+    expect(sparql).toContain('?work cdm:case-law_ecli ?ecli .')
+    expect(sparql.indexOf('VALUES ?ecli')).toBeLessThan(
+      sparql.indexOf('cdm:work_has_resource-type'),
+    )
+    expect(sparql).not.toContain('FILTER(STR(?ecli)')
     expect(sparql).toContain('ORDER BY DESC(?date)')
   })
 
@@ -48,9 +57,10 @@ describe('buildCaseLawQuery()', () => {
     expect(sparql).toContain('OPTIONAL { ?work cdm:case-law_ecli ?ecli . }')
   })
 
-  it('CL6 – related_celex uses the interpretes relation and anchors on the act', () => {
+  it('CL6 – related_celex uses the interpretes relation and anchors on the act via typed CELEX literal', () => {
     const sparql = client.buildCaseLawQuery(params({ related_celex: '32016R0679' }))
-    expect(sparql).toContain('FILTER(STR(?actCelex) = "32016R0679")')
+    expect(sparql).toContain('?act cdm:resource_legal_id_celex "32016R0679"^^xsd:string .')
+    expect(sparql).not.toContain('FILTER(STR(?actCelex)')
     expect(sparql).toContain('cdm:case-law_interpretes_resource_legal ?act')
     expect(sparql).toContain('ORDER BY DESC(?date)')
   })
@@ -118,15 +128,15 @@ describe('buildCaseLawQuery()', () => {
     expect(sparql).toContain('6\\"x')
   })
 
-  it('CL22 – lowercase ecli input is normalized to uppercase in the SPARQL FILTER', () => {
+  it('CL22 – lowercase ecli input is normalized to uppercase in the SPARQL VALUES block', () => {
     const sparql = client.buildCaseLawQuery(params({ ecli: 'ecli:eu:c:2014:317' }))
-    expect(sparql).toContain('FILTER(STR(?ecli) = "ECLI:EU:C:2014:317")')
+    expect(sparql).toContain('VALUES ?ecli { "ECLI:EU:C:2014:317"^^xsd:string }')
     expect(sparql).not.toContain('ecli:eu:c:2014:317')
   })
 
-  it('CL23 – mixed-case ecli input is normalized to uppercase in the SPARQL FILTER', () => {
+  it('CL23 – mixed-case ecli input is normalized to uppercase in the SPARQL VALUES block', () => {
     const sparql = client.buildCaseLawQuery(params({ ecli: 'Ecli:Eu:C:2014:317' }))
-    expect(sparql).toContain('FILTER(STR(?ecli) = "ECLI:EU:C:2014:317")')
+    expect(sparql).toContain('VALUES ?ecli { "ECLI:EU:C:2014:317"^^xsd:string }')
   })
 })
 
@@ -283,7 +293,7 @@ describe('caseLawQuery()', () => {
       limit: 10,
     })
     const [, options] = mockFetch.mock.calls[0] as [string, RequestInit]
-    expect(options.body).toContain('FILTER(STR(?ecli) = "ECLI:EU:C:2014:317")')
+    expect(options.body).toContain('VALUES ?ecli { "ECLI:EU:C:2014:317"^^xsd:string }')
     expect(options.body).not.toContain('ecli:eu:c:2014:317')
   })
 })
@@ -895,7 +905,9 @@ describe('case-number CELEX fast-path (#97)', () => {
       await client.caseLawQuery(params({ query: 'C-311/18', ...anchor }))
       expect(mockFetch).toHaveBeenCalledTimes(1)
       const [, opt] = mockFetch.mock.calls[0] as [string, RequestInit]
-      expect(opt.body).not.toContain('VALUES ?celex')
+      // Fast-path would expand C-311/18 into CO/CC/CP candidates and drop CONTAINS.
+      expect(opt.body).not.toContain('62018CO0311')
+      expect(opt.body).not.toContain('62018CC0311')
       expect(opt.body).toContain('CONTAINS(LCASE(STR(?title)), LCASE("C-311/18"))')
     }
   })

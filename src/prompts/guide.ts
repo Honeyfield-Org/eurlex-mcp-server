@@ -36,7 +36,7 @@ Returns the outline (table of contents) of an act — its chapters, sections, ar
 Returns the EU's own plain-language "summary of legislation" (LEGISSUM) for an act, identified by celex_id, paginated like eurlex_fetch (offset/max_chars/next_offset). A good quick overview before reading the full legal text. total_summaries=0 means no summary exists (many acts have none); when several exist, the primary summary's text is returned and the rest are listed in other_summaries.
 
 ### eurlex_sparql — Raw SPARQL (expert escape hatch)
-Runs a raw, read-only SPARQL query directly against the Cellar endpoint for questions the tools above cannot express. Only SELECT and ASK are accepted; SPARQL Update and federated SERVICE clauses are rejected. A SELECT with no top-level LIMIT gets LIMIT 50 appended; a top-level LIMIT above 100 is rejected. Use the CDM cheat sheet below to build queries. Match CELEX/ELI literals with FILTER(STR(?x) = "..."), because they are typed xsd:string.
+Runs a raw, read-only SPARQL query directly against the Cellar endpoint for questions the tools above cannot express. Only SELECT and ASK are accepted; SPARQL Update and federated SERVICE clauses are rejected. A SELECT with no top-level LIMIT gets LIMIT 50 appended; a top-level LIMIT above 100 is rejected. Use the CDM cheat sheet below to build queries. Match exact CELEX/ECLI literals as typed \`"…"^^xsd:string\` (and ELI literals as \`"…"^^xsd:anyURI\`) so Virtuoso uses its index — avoid \`FILTER(STR(?x) = "…")\`, which forces a scan and often times out.
 
 ## CELEX numbering scheme
 - 3 = EU secondary legislation (regulations, directives, decisions)
@@ -73,9 +73,9 @@ A "work" is the abstract act; an "expression" is its language version. Bridge th
 with \`?expr cdm:expression_belongs_to_work ?work\`.
 
 Identity & typing (on the work):
-- \`cdm:resource_legal_id_celex\` → CELEX literal (xsd:string; match with FILTER(STR(?x) = "..."))
+- \`cdm:resource_legal_id_celex\` → CELEX literal (typed \`xsd:string\`; match directly as \`"32016R0679"^^xsd:string\` or via \`VALUES\`, not \`FILTER(STR(?x) = ...)\`)
 - \`cdm:resource_legal_id_sector\` → sector digit as a string ("6" = case law)
-- \`cdm:resource_legal_eli\` → ELI (xsd:anyURI); \`owl:sameAs\` → the OJ resource URI
+- \`cdm:resource_legal_eli\` → ELI (typed \`xsd:anyURI\`; match as \`"http://data.europa.eu/eli/..."^^xsd:anyURI\`); \`owl:sameAs\` → the OJ resource URI
 - \`cdm:work_has_resource-type\` → \`.../resource/authority/resource-type/{REG|DIR|DEC|JUDG|...}\`
 
 Title & language (on the expression):

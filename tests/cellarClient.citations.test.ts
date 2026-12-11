@@ -9,11 +9,13 @@ beforeEach(() => {
 })
 
 describe('buildCitationsQuery()', () => {
-  it('C5 – generates SPARQL for "cites" direction with work_cites_work', () => {
+  it('C5 – generates SPARQL for "cites" direction with typed CELEX anchor and work_cites_work', () => {
     const client = new CellarClient()
     const sparql = client.buildCitationsQuery('32024R1689', 'DEU', 'cites', 20)
 
-    expect(sparql).toContain('32024R1689')
+    expect(sparql).toContain('PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>')
+    expect(sparql).toContain('?sourceWork cdm:resource_legal_id_celex "32024R1689"^^xsd:string .')
+    expect(sparql).not.toContain('FILTER(STR(')
     expect(sparql).toContain('work_cites_work')
   })
 
