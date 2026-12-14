@@ -187,8 +187,8 @@ version-bump PR → merge to main → git tag v2.x.x → push tag
 
 PRs are squash-merged with a Conventional Commit title that names the issue
 (`feat(case-law): … (#89)`). Feature/fix PRs carry no version bump, so several
-can ship in one release. The version bump goes through a PR like any other change. Pushing the `v*` tag
-then drives `release.yml`:
+can ship in one release. The version bump goes through a PR like any other
+change. Pushing the `v*` tag then drives `release.yml`:
 
 - **GitHub Release** via `softprops/action-gh-release` (auto-generated notes).
 - **npm publish** using **npm Trusted Publishing (OIDC)** — there is **no
@@ -312,7 +312,6 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   same time; if that fails too, the endpoint is the problem, not the query.
 
 ### Data quirks
-
 
 - **SPARQL latency**: typically 2–10s; broad single-word title searches are
   slower and can hit the 30s server timeout — narrow with `resource_type` or
