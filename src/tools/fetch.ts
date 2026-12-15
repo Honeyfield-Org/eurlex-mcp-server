@@ -4,7 +4,7 @@ import { CELLAR_REST_BASE } from '../constants.js';
 import { fetchSchema, fetchInputSchema, fetchOutputSchema } from '../schemas/fetchSchema.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { FetchResult, ToolResult } from '../types.js';
-import { processContent, toCallToolResult, toolError } from '../utils.js';
+import { sliceContent, toCallToolResult, toolError } from '../utils.js';
 
 export async function handleEurlexFetch(input: {
   celex_id?: string;
@@ -25,10 +25,13 @@ export async function handleEurlexFetch(input: {
     // through with no network call; eli/oj_ref are looked up via SPARQL).
     const celexId = await sharedCellarClient.resolveCelexId(parsed);
 
-    const raw = await sharedCellarClient.fetchDocument(celexId, parsed.language);
-    const { content, truncated, returned_chars, total_chars, offset, next_offset } = processContent(
-      raw,
+    const document = await sharedCellarClient.fetchDocument(
+      celexId,
+      parsed.language,
       parsed.format,
+    );
+    const { content, truncated, returned_chars, total_chars, offset, next_offset } = sliceContent(
+      document,
       parsed.max_chars,
       parsed.offset,
     );

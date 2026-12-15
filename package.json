@@ -21,6 +21,8 @@
     "dev:http": "tsx src/http.ts",
     "test": "vitest run",
     "test:watch": "vitest",
+    "benchmark": "CACHE_BENCH=mock vitest run --config vitest.integration.config.ts tests/integration/cacheBenchmark.test.ts",
+    "benchmark:live": "CACHE_BENCH=live vitest run --config vitest.integration.config.ts tests/integration/cacheBenchmark.test.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "typecheck": "tsc --noEmit",
     "typecheck:tests": "tsc -p tsconfig.test.json",

@@ -33,6 +33,8 @@ tags. It bundles **five** steps: `typecheck` (src), `typecheck:tests` (tests, vi
 pnpm test                # Unit tests (vitest run) — fetch is mocked, no network
 pnpm run test:watch      # Unit tests in watch mode
 pnpm run test:coverage   # Unit tests with V8 coverage report
+pnpm run benchmark       # Offline cache benchmark (7 samples per scenario)
+pnpm run benchmark:live  # Same scenarios against Cellar (1 sample)
 pnpm run test:integration # Live Cellar tests (network-dependent, separate config)
 pnpm run test:integration tests/integration/<file>  # one live file — never insert "--": vitest then runs the whole suite
 ```
@@ -150,9 +152,14 @@ Follow the schema → tool → client → registration chain:
 - **Timeout**: 30s per request (`AbortSignal.timeout(REQUEST_TIMEOUT_MS)`); a
   timeout surfaces as an error suggesting the user narrow the query.
 - **TTL caches** (`TtlCache`, expiry checked on read, no timers): EuroVoc labels
-  (24h / 500), consolidated-CELEX lookups (6h / 500), metadata (6h / 200), and
-  notice effect dates (6h / 200). A legitimate `null` ("not found") **is**
-  cached; errors are never cached.
+  (24h / 500), consolidated-CELEX lookups (6h / 500), metadata (6h / 200),
+  notice effect dates (6h / 200), canonical ELI and OJ mappings (24h / 500
+  combined), and documents (10 min / 20 / 32 MiB estimated string payload).
+  Each document key includes the full CELEX and language. Derive plain text
+  lazily on the same entry so outline offsets match the text sliced by
+  `eurlex_fetch` and `eurlex_consolidated`. Use `getOrLoad` to share in-flight
+  loads including retries. Copy mutable results before returning them.
+  A legitimate `null` is cached. Errors and unresolved ELI/OJ inputs are not.
 - **`sharedCellarClient`** is the process-wide singleton the tools import.
 
 ## Conventions

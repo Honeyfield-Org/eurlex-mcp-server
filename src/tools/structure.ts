@@ -8,7 +8,7 @@ import {
 } from '../schemas/structureSchema.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { StructureResult, ToolResult } from '../types.js';
-import { parseOutline, stripHtml, toCallToolResult, toolError } from '../utils.js';
+import { parseOutline, toCallToolResult, toolError } from '../utils.js';
 
 /** Cap on outline entries returned; total_headings still reports the full count. */
 const OUTLINE_MAX_ENTRIES = 300;
@@ -25,13 +25,8 @@ export async function handleEurlexStructure(input: {
     const parsed = structureInputSchema.parse(input);
 
     const celexId = await sharedCellarClient.resolveCelexId(parsed);
-    const raw = await sharedCellarClient.fetchDocument(celexId, parsed.language);
-
-    // Outline the SAME plain text eurlex_fetch(format:"plain") slices — stripHtml(raw)
-    // is exactly what processContent(raw,'plain',…) measures — so every heading offset
-    // is a valid entry point for eurlex_fetch(offset). This coupling is the point of
-    // the tool and is proven in tests/outline.test.ts.
-    const plain = stripHtml(raw);
+    // Outline exactly the plain rendition that eurlex_fetch slices for these offsets.
+    const plain = await sharedCellarClient.fetchDocument(celexId, parsed.language, 'plain');
     // Sector 6 = case law → CJEU judgments carry bare-number paragraph markers.
     const isCaseLaw = celexId.startsWith('6');
     const { entries, total, truncated } = parseOutline(plain, OUTLINE_MAX_ENTRIES, {

@@ -7,7 +7,7 @@ import {
 } from '../schemas/consolidatedSchema.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { ConsolidatedResult, ToolResult } from '../types.js';
-import { processContent, toCallToolResult, toolError } from '../utils.js';
+import { sliceContent, toCallToolResult, toolError } from '../utils.js';
 
 /**
  * Parses the "-YYYYMMDD" consolidation-date suffix off a consolidated CELEX
@@ -80,7 +80,7 @@ export async function handleEurlexConsolidated(input: {
     }
 
     const {
-      content: rawContent,
+      content: document,
       eliUrl,
       consolidatedCelex,
       upcomingConsolidatedCelex,
@@ -91,11 +91,11 @@ export async function handleEurlexConsolidated(input: {
       number,
       parsed.language,
       parsed.date,
+      parsed.format,
     );
 
-    const { content, truncated, returned_chars, total_chars, offset, next_offset } = processContent(
-      rawContent,
-      parsed.format,
+    const { content, truncated, returned_chars, total_chars, offset, next_offset } = sliceContent(
+      document,
       parsed.max_chars,
       parsed.offset,
     );

@@ -54,6 +54,11 @@ export const DOCUMENT_CELEX_REGEX = /^(?:\d[A-Z0-9()]{4,30}|0[A-Z0-9()]{4,30}-\d
 // only — no background timers. Errors are never cached; legitimate "not
 // found" (null) results ARE cached, since re-querying Cellar for the same
 // non-existent lookup within the TTL window would be wasted work.
+export const DOCUMENT_CACHE_TTL_MS = 10 * 60 * 1000;
+export const DOCUMENT_CACHE_MAX_ENTRIES = 20;
+export const DOCUMENT_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+export const IDENTIFIER_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const IDENTIFIER_CACHE_MAX_ENTRIES = 500;
 export const EUROVOC_LABEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const EUROVOC_LABEL_CACHE_MAX_ENTRIES = 500;
 export const CONSOLIDATED_CELEX_CACHE_TTL_MS = 6 * 60 * 60 * 1000;

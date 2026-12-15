@@ -152,7 +152,11 @@ export function processContent(
   maxChars: number,
   offset = 0,
 ): ProcessedContent {
-  const processed = format === 'plain' ? stripHtml(raw) : raw;
+  return sliceContent(format === 'plain' ? stripHtml(raw) : raw, maxChars, offset);
+}
+
+/** Slice an already formatted rendition. Never strip or decode cached plain text again. */
+export function sliceContent(processed: string, maxChars: number, offset = 0): ProcessedContent {
   const total_chars = processed.length;
   const content = processed.slice(offset, offset + maxChars);
   const returned_chars = content.length;
