@@ -43,7 +43,7 @@ Ask your AI assistant questions like:
 - **Offset-based pagination** -- `eurlex_fetch`, `eurlex_consolidated`, and `eurlex_summary` return `next_offset` so long documents can be read in successive calls
 - **All 24 official EU languages** -- request titles and full text in any official EU language (default English; configurable via `EURLEX_DEFAULT_LANGUAGE`)
 - **No API key required** -- uses the public EUR-Lex Cellar SPARQL endpoint
-- **Resilient by default** -- automatic retry with backoff on transient Cellar errors, and in-process caching of EuroVoc labels, consolidated-CELEX lookups, and metadata to cut latency on repeat requests
+- **Resilient by default** -- automatic retries with backoff on transient Cellar errors. Concurrent requests for the same cached resource share one load. Each server process caches documents and their plain text by CELEX and language for up to 10 minutes, successful ELI and OJ lookups for up to 24 hours, and also reuses EuroVoc labels, consolidation lists, metadata and notice dates.
 
 ## Quick Start
 
@@ -396,6 +396,8 @@ pnpm build
 | `pnpm test` | Run unit tests |
 | `pnpm test:watch` | Run tests in watch mode |
 | `pnpm test:integration` | Run integration tests (hits real API) |
+| `pnpm benchmark` | Run the [offline cache benchmark](tests/integration/cacheBenchmark.md) |
+| `pnpm benchmark:live` | Run the same workflows once against Cellar |
 | `pnpm start` | Start production server |
 
 ### Testing

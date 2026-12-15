@@ -9,6 +9,11 @@ import {
   MAX_RETRIES,
   SUMMARY_LOOKUP_LIMIT,
   RETRY_DELAYS_MS,
+  DOCUMENT_CACHE_MAX_BYTES,
+  DOCUMENT_CACHE_MAX_ENTRIES,
+  DOCUMENT_CACHE_TTL_MS,
+  IDENTIFIER_CACHE_MAX_ENTRIES,
+  IDENTIFIER_CACHE_TTL_MS,
   EUROVOC_LABEL_CACHE_TTL_MS,
   EUROVOC_LABEL_CACHE_MAX_ENTRIES,
   CONSOLIDATED_CELEX_CACHE_TTL_MS,
@@ -38,7 +43,7 @@ import type {
   TranspositionResult,
   SummaryMeta,
 } from '../types.js';
-import { sortDedupSlice } from '../utils.js';
+import { sortDedupSlice, stripHtml } from '../utils.js';
 
 import { caseNumberToCelexCandidates, parseCaseNumber } from './caseNumber.js';
 import { parseNoticeEffectDates } from './cellarNotice.js';
@@ -274,8 +279,9 @@ class HttpStatusError extends Error {
   constructor(
     message: string,
     public readonly status: number,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = 'HttpStatusError';
   }
 }
@@ -329,11 +335,18 @@ export interface CellarClientOptions {
   now?: () => number;
 }
 
+interface DocumentRendition {
+  raw: string;
+  plain?: string;
+}
+
 export class CellarClient {
   private readonly retryDelayFn: (ms: number) => Promise<void>;
 
   // Instance-level TTL caches (Task 6) — expiry on read only, no timers.
   // Errors are never cached; a legitimate "not found" (null) result is.
+  private readonly documentCache: TtlCache<DocumentRendition>;
+  private readonly identifierCache: TtlCache<string | undefined>;
   private readonly eurovocLabelCache: TtlCache<string | null>;
   // Lists ALL consolidated CELEX IDs of an act (newest first), independent of
   // today's date — which one applies today is decided on every read, so a
@@ -350,6 +363,18 @@ export class CellarClient {
 
     const now = options.now ?? Date.now;
     this.now = now;
+    this.documentCache = new TtlCache<DocumentRendition>(
+      DOCUMENT_CACHE_MAX_ENTRIES,
+      DOCUMENT_CACHE_TTL_MS,
+      now,
+      {
+        maxBytes: DOCUMENT_CACHE_MAX_BYTES,
+        // Reserve two UTF-16 strings up front. stripHtml never grows the input,
+        // so computing plain text lazily cannot push us over the payload budget.
+        sizeOf: ({ raw }): number => 4 * raw.length,
+      },
+    );
+    this.identifierCache = new TtlCache(IDENTIFIER_CACHE_MAX_ENTRIES, IDENTIFIER_CACHE_TTL_MS, now);
     this.eurovocLabelCache = new TtlCache(
       EUROVOC_LABEL_CACHE_MAX_ENTRIES,
       EUROVOC_LABEL_CACHE_TTL_MS,
@@ -547,16 +572,42 @@ export class CellarClient {
   }
 
   /**
-   * Shared REST-GET logic for fetching a document from Cellar by CELEX identifier,
-   * used by both fetchDocument() and fetchConsolidated(). Handles content negotiation
-   * (Accept/Accept-Language), redirects, timeout, and 404/406/!ok status handling.
-   * Retries on network errors, timeouts, and HTTP 5xx (never on 4xx).
+   * Share the raw rendition and lazily derived plain text by CELEX and language.
+   * Translate 404/406 after the shared load so direct and consolidated callers
+   * each receive their own guidance and retain the original download error.
    */
   private async fetchCellarDocument(
     celexId: string,
     language: string,
+    format: 'plain' | 'xhtml',
     context: { notFoundError: string; notAcceptableError: string },
   ): Promise<string> {
+    let document: DocumentRendition;
+    try {
+      document = await this.documentCache.getOrLoad(`${celexId}|${language}`, async () => ({
+        raw: await this.downloadDocument(celexId, language),
+      }));
+    } catch (error) {
+      if (error instanceof HttpStatusError) {
+        if (error.status === 404) {
+          throw new HttpStatusError(context.notFoundError, 404, { cause: error });
+        }
+        if (error.status === 406) {
+          throw new HttpStatusError(context.notAcceptableError, 406, { cause: error });
+        }
+      }
+      throw error;
+    }
+    if (format === 'xhtml') return document.raw;
+    return (document.plain ??= stripHtml(document.raw));
+  }
+
+  /**
+   * Negotiate XHTML or HTML in the requested language and follow redirects.
+   * Each attempt has its own timeout. All readers share the same retry sequence
+   * for transient failures, pending renditions and empty bodies.
+   */
+  private async downloadDocument(celexId: string, language: string): Promise<string> {
     const httpLang = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
     const url = `${CELLAR_REST_BASE}/${celexId}`;
 
@@ -574,14 +625,6 @@ export class CellarClient {
         redirect: 'follow',
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-
-      if (response.status === 404) {
-        throw new HttpStatusError(context.notFoundError, 404);
-      }
-
-      if (response.status === 406) {
-        throw new HttpStatusError(context.notAcceptableError, 406);
-      }
 
       // 202 Accepted: Cellar is still generating the rendition (ok===true, so this
       // must precede the response.ok check). Retryable — surfacing the placeholder
@@ -613,8 +656,12 @@ export class CellarClient {
    * Fetches a document from Cellar by CELEX identifier using content negotiation.
    * Uses Accept-Language header to select the language variant.
    */
-  async fetchDocument(celex_id: string, language: string): Promise<string> {
-    return this.fetchCellarDocument(celex_id, language, {
+  async fetchDocument(
+    celex_id: string,
+    language: string,
+    format: 'plain' | 'xhtml' = 'xhtml',
+  ): Promise<string> {
+    return this.fetchCellarDocument(celex_id, language, format, {
       notFoundError: `Document not found: ${celex_id}. Cellar holds no XHTML or HTML rendition for it — the document may be PDF-only on EUR-Lex, or the CELEX ID may be wrong.`,
       notAcceptableError: `Document ${celex_id} is not available in XHTML format. Older documents may only exist as PDF on EUR-Lex.`,
     });
@@ -668,13 +715,11 @@ export class CellarClient {
    * no effect-date blocks. Cached per CELEX (the notice is language-independent).
    */
   async effectDatesQuery(celexId: string): Promise<EffectDate[] | null> {
-    const cached = this.effectDatesCache.get(celexId);
-    if (cached !== undefined) return cached === null ? null : cached.map((d) => ({ ...d }));
-
-    const xml = await this.fetchNotice(celexId);
-    const dates = xml === null ? null : parseNoticeEffectDates(xml);
-    this.effectDatesCache.set(celexId, dates === null ? null : dates.map((d) => ({ ...d })));
-    return dates;
+    const dates = await this.effectDatesCache.getOrLoad(celexId, async () => {
+      const xml = await this.fetchNotice(celexId);
+      return xml === null ? null : parseNoticeEffectDates(xml);
+    });
+    return dates === null ? null : dates.map((d) => ({ ...d }));
   }
 
   /**
@@ -764,12 +809,14 @@ export class CellarClient {
    */
   async metadataQuery(celexId: string, language: string): Promise<MetadataResult> {
     const cacheKey = `${celexId}|${language}`;
-    const cached = this.metadataCache.get(cacheKey);
-    // Shallow copy: the cache's stored object must never be the same reference
-    // as anything handed to a caller, in either direction — otherwise a caller
-    // mutating its result would silently corrupt what a later cache hit returns.
-    if (cached !== undefined) return { ...cached };
+    const result = await this.metadataCache.getOrLoad(cacheKey, () =>
+      this.loadMetadata(celexId, language),
+    );
+    // Both concurrent readers and later cache hits own their arrays and nested dates.
+    return structuredClone(result);
+  }
 
+  private async loadMetadata(celexId: string, language: string): Promise<MetadataResult> {
     const sparql = this.buildMetadataQuery(celexId, language);
 
     const data = await this.executeSparql<MetadataSparqlResponse>(sparql, 'lookup');
@@ -828,7 +875,6 @@ export class CellarClient {
       eurlex_url: `${EURLEX_BASE}/${httpLang}/TXT/?uri=CELEX:${celexId}`,
     };
 
-    this.metadataCache.set(cacheKey, { ...result });
     return result;
   }
 
@@ -1584,9 +1630,10 @@ export class CellarClient {
    */
   async resolveEurovocLabel(label: string, language: string): Promise<string | null> {
     const cacheKey = `${label.toLowerCase()}|${language}`;
-    const cached = this.eurovocLabelCache.get(cacheKey);
-    if (cached !== undefined) return cached;
+    return this.eurovocLabelCache.getOrLoad(cacheKey, () => this.loadEurovocLabel(label, language));
+  }
 
+  private async loadEurovocLabel(label: string, language: string): Promise<string | null> {
     const escaped = escapeSparqlString(label);
     const langLower = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
 
@@ -1625,7 +1672,6 @@ export class CellarClient {
       result = await runQuery(false);
     }
 
-    this.eurovocLabelCache.set(cacheKey, result);
     return result;
   }
 
@@ -1741,6 +1787,17 @@ export class CellarClient {
     throw new Error('No identifier provided. Give one of: celex_id, eli, or oj_ref.');
   }
 
+  // Canonical ELI and OJ URIs have distinct namespaces. Share only the lookup:
+  // a miss must retain each caller's own input in its diagnostic and stay retryable.
+  private lookupIdentifier(uri: string, sparql: string): Promise<string | undefined> {
+    return this.identifierCache.getOrLoad(uri, async () => {
+      const data = await this.executeSparql<{
+        results: { bindings: { celex: { value: string } }[] };
+      }>(sparql, 'lookup');
+      return data.results.bindings[0]?.celex.value;
+    });
+  }
+
   /**
    * Resolves an ELI (full URL or short `type/year/number`) to its CELEX ID via
    * SPARQL. ELI is stored as the typed literal `cdm:resource_legal_eli`
@@ -1764,12 +1821,8 @@ export class CellarClient {
       'LIMIT 1',
     ].join('\n');
 
-    const data = await this.executeSparql<{
-      results: { bindings: { celex: { value: string } }[] };
-    }>(sparql, 'lookup');
-
-    const bindings = data.results.bindings;
-    if (bindings.length === 0) {
+    const celex = await this.lookupIdentifier(canonical, sparql);
+    if (celex === undefined) {
       const lastSegment = canonical.slice(canonical.lastIndexOf('/') + 1);
       if (isEliVersionDate(lastSegment)) {
         throw new Error(
@@ -1784,7 +1837,7 @@ export class CellarClient {
           'Examples: "reg/2016/679" (GDPR), "dir/2022/2555" (NIS2).',
       );
     }
-    return bindings[0].celex.value;
+    return celex;
   }
 
   /**
@@ -1811,18 +1864,14 @@ export class CellarClient {
       'LIMIT 1',
     ].join('\n');
 
-    const data = await this.executeSparql<{
-      results: { bindings: { celex: { value: string } }[] };
-    }>(sparql, 'lookup');
-
-    const bindings = data.results.bindings;
-    if (bindings.length === 0) {
+    const celex = await this.lookupIdentifier(ojUri, sparql);
+    if (celex === undefined) {
       throw new Error(
         `Could not resolve OJ reference "${ojRef}" (${ojUri}) to a CELEX ID: no matching EU act found. ` +
           'Example: "OJ:L_202401689" (AI Act).',
       );
     }
-    return bindings[0].celex.value;
+    return celex;
   }
 
   /** Maps doc_type (reg/dir/dec) to CELEX type letter (R/L/D) */
@@ -1842,9 +1891,17 @@ export class CellarClient {
    */
   async listConsolidatedCelexes(docType: string, year: number, number: number): Promise<string[]> {
     const cacheKey = `${docType}/${year}/${number}`;
-    const cached = this.consolidatedCelexCache.get(cacheKey);
-    if (cached !== undefined) return cached;
+    const versions = await this.consolidatedCelexCache.getOrLoad(cacheKey, () =>
+      this.loadConsolidatedCelexes(docType, year, number),
+    );
+    return [...versions];
+  }
 
+  private async loadConsolidatedCelexes(
+    docType: string,
+    year: number,
+    number: number,
+  ): Promise<string[]> {
     const typeLetter = CellarClient.DOC_TYPE_CELEX_MAP[docType] ?? 'R';
     const paddedNumber = String(number).padStart(4, '0');
     const baseCelex = `3${year}${typeLetter}${paddedNumber}`;
@@ -1886,7 +1943,6 @@ export class CellarClient {
     const result = [...new Set(data.results.bindings.map((binding) => binding.celex.value))]
       .filter((celex) => ownVersion.test(celex))
       .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
-    this.consolidatedCelexCache.set(cacheKey, result);
     return result;
   }
 
@@ -1965,6 +2021,7 @@ export class CellarClient {
     number: number,
     language: string,
     asOfDate?: string,
+    format: 'plain' | 'xhtml' = 'xhtml',
   ): Promise<{
     content: string;
     eliUrl: string;
@@ -2013,7 +2070,7 @@ export class CellarClient {
     }
 
     // Step 2: Fetch from Cellar REST via the shared helper (same as fetchDocument)
-    const content = await this.fetchCellarDocument(consolidatedCelex, language, {
+    const content = await this.fetchCellarDocument(consolidatedCelex, language, format, {
       notFoundError:
         `No consolidated version available for ${docType}/${year}/${number} (${consolidatedCelex} could not be retrieved). ` +
         'Use eurlex_fetch with the CELEX ID for the original OJ version.',
@@ -2032,10 +2089,7 @@ export class CellarClient {
 }
 
 /**
- * Shared singleton instance used by all tool handlers, so the instance-level
- * caches (EuroVoc label resolution, consolidated CELEX lookups, metadata) are
- * actually shared across requests within one process — a fresh `new
- * CellarClient()` per call would make the caching above pointless.
+ * All tool handlers share one client per process, including its caches and in-flight loads.
  */
 export const sharedCellarClient = new CellarClient();
 

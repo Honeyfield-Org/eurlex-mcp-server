@@ -50,10 +50,14 @@ export const CELEX_REGEX = /^\d[A-Z0-9()]{4,30}$/;
 // other CELEX. The hyphen and digits are safe in that URI path segment.
 export const DOCUMENT_CELEX_REGEX = /^(?:\d[A-Z0-9()]{4,30}|0[A-Z0-9()]{4,30}-\d{8})$/;
 
-// In-memory TTL caches on CellarClient (Task 6). Expiry is checked on read
-// only — no background timers. Errors are never cached; legitimate "not
-// found" (null) results ARE cached, since re-querying Cellar for the same
-// non-existent lookup within the TTL window would be wasted work.
+// In-memory caches expire on read. EuroVoc and notice lookups cache a
+// legitimate null result. Unresolved ELI/OJ lookups return undefined to
+// getOrLoad, so a later request can try again. Errors are never cached.
+export const DOCUMENT_CACHE_TTL_MS = 10 * 60 * 1000;
+export const DOCUMENT_CACHE_MAX_ENTRIES = 20;
+export const DOCUMENT_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+export const IDENTIFIER_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const IDENTIFIER_CACHE_MAX_ENTRIES = 500;
 export const EUROVOC_LABEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const EUROVOC_LABEL_CACHE_MAX_ENTRIES = 500;
 export const CONSOLIDATED_CELEX_CACHE_TTL_MS = 6 * 60 * 60 * 1000;

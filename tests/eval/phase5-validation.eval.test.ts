@@ -95,6 +95,8 @@ describe('Phase 5 Eval – Validation Matrix', () => {
     const mockFetch = vi.fn()
 
     beforeEach(() => {
+      // V6 and V15 serve different fixtures for the same CELEX and language.
+      vi.resetModules()
       mockFetch.mockReset()
       vi.stubGlobal('fetch', mockFetch)
     })

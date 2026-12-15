@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
-import { stripHtml, processContent, parseOutline } from '../src/utils.js'
+import { stripHtml, sliceContent, parseOutline } from '../src/utils.js'
 
 // Abridged REAL OJ XHTML fixtures (see the provenance comment inside each file).
 // GDPR separates "Article 5" with an ASCII space; the AI Act uses U+00A0 — the
@@ -16,25 +16,26 @@ const GDPR = readFixture('gdpr-32016R0679-abridged')
 const norm = (s: string) => s.replace(/\u00A0/g, ' ')
 
 describe('parseOutline() — offset↔fetch coupling (THE invariant)', () => {
-  // This is the non-negotiable proof: an outline offset, fed to the SAME slicing
-  // pipeline eurlex_fetch uses (processContent(raw,'plain',…)), lands exactly on
-  // the heading it names — not on a cross-reference to it.
-  it('CP1 – AI Act: the "Article 5" offset makes processContent(plain) start at the Article 5 heading', () => {
-    const { entries } = parseOutline(stripHtml(AIACT))
+  // The parser and sliceContent use the same plain rendition. The handler
+  // tests in cellarClient.cache.test.ts cover the complete cache-to-page path.
+  it('CP1 – AI Act: the "Article 5" offset makes sliceContent start at the Article 5 heading', () => {
+    const plain = stripHtml(AIACT)
+    const { entries } = parseOutline(plain)
     const art5 = entries.find((e) => e.label === 'Article 5')
     expect(art5).toBeDefined()
 
-    const fetched = processContent(AIACT, 'plain', 300, art5!.offset)
+    const fetched = sliceContent(plain, 300, art5!.offset)
     // Begins with the heading, immediately followed by its own title.
     expect(norm(fetched.content)).toMatch(/^Article 5\s+Prohibited AI practices/)
   })
 
   it('CP2 – GDPR (ASCII-space separator): the "Article 5" offset lands on the Article 5 heading', () => {
-    const { entries } = parseOutline(stripHtml(GDPR))
+    const plain = stripHtml(GDPR)
+    const { entries } = parseOutline(plain)
     const art5 = entries.find((e) => e.label === 'Article 5')
     expect(art5).toBeDefined()
 
-    const fetched = processContent(GDPR, 'plain', 300, art5!.offset)
+    const fetched = sliceContent(plain, 300, art5!.offset)
     expect(norm(fetched.content)).toMatch(/^Article 5\s+Principles relating to processing/)
   })
 
@@ -43,9 +44,8 @@ describe('parseOutline() — offset↔fetch coupling (THE invariant)', () => {
     const { entries } = parseOutline(plain)
     expect(entries.length).toBeGreaterThan(0)
     for (const e of entries) {
-      // slice() on the processed text == processContent(...).content for a big window.
-      expect(norm(plain.slice(e.offset))).toContain(e.label)
-      expect(norm(plain.slice(e.offset)).startsWith(e.label)).toBe(true)
+      const page = sliceContent(plain, 300, e.offset)
+      expect(norm(page.content).startsWith(e.label)).toBe(true)
     }
   })
 })

@@ -1,3 +1,4 @@
+import { stripHtml } from '../src/utils.js'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { StructureResult } from '../src/types.js'
 
@@ -27,7 +28,7 @@ const XHTML =
 beforeEach(() => {
   vi.clearAllMocks()
   mockResolveCelexId.mockImplementation(async (i: { celex_id?: string }) => i.celex_id ?? '32024R1689')
-  mockFetchDocument.mockResolvedValue(XHTML)
+  mockFetchDocument.mockResolvedValue(stripHtml(XHTML))
 })
 
 const parse = (r: { content: { text: string }[] }) => JSON.parse(r.content[0].text) as StructureResult
@@ -65,7 +66,7 @@ describe('handleEurlexStructure()', () => {
 
   it('ST3 – forwards the language to fetchDocument', async () => {
     await handleEurlexStructure({ celex_id: '32024R1689', language: 'DEU' })
-    expect(mockFetchDocument).toHaveBeenCalledWith('32024R1689', 'DEU')
+    expect(mockFetchDocument).toHaveBeenCalledWith('32024R1689', 'DEU', 'plain')
   })
 
   it('ST4 – rejects when more than one identifier is provided (XOR)', async () => {
@@ -86,7 +87,7 @@ describe('handleEurlexStructure()', () => {
   })
 
   it('ST6 – structureless document: empty outline with an explanatory note, not an error', async () => {
-    mockFetchDocument.mockResolvedValueOnce('<html><body><p>A short unstructured decision.</p></body></html>')
+    mockFetchDocument.mockResolvedValueOnce('A short unstructured decision.')
 
     const res = await handleEurlexStructure({ celex_id: '32024D0001', language: 'ENG' })
 
@@ -107,7 +108,7 @@ describe('handleEurlexStructure()', () => {
     }
     lines.push('</body></html>')
     const html = lines.join('\n')
-    mockFetchDocument.mockResolvedValueOnce(html)
+    mockFetchDocument.mockResolvedValueOnce(stripHtml(html))
 
     const res = await handleEurlexStructure({ celex_id: '32024R1689', language: 'ENG' })
 
@@ -144,7 +145,7 @@ describe('handleEurlexStructure()', () => {
 
   it('ST8 – case-law CELEX (sector 6) surfaces numbered paragraphs', async () => {
     mockResolveCelexId.mockResolvedValueOnce('62017CJ0573')
-    mockFetchDocument.mockResolvedValueOnce(CASELAW_XHTML)
+    mockFetchDocument.mockResolvedValueOnce(stripHtml(CASELAW_XHTML))
 
     const res = await handleEurlexStructure({ celex_id: '62017CJ0573', language: 'ENG' })
 
@@ -155,7 +156,7 @@ describe('handleEurlexStructure()', () => {
 
   it('ST9 – gating: the SAME fixture with a sector-3 CELEX yields no paragraphs', async () => {
     mockResolveCelexId.mockResolvedValueOnce('32024R1689')
-    mockFetchDocument.mockResolvedValueOnce(CASELAW_XHTML)
+    mockFetchDocument.mockResolvedValueOnce(stripHtml(CASELAW_XHTML))
 
     const res = await handleEurlexStructure({ celex_id: '32024R1689', language: 'ENG' })
 
@@ -168,7 +169,7 @@ describe('handleEurlexStructure()', () => {
   it('ST10 – empty case-law outline: note mentions numbered paragraphs, not heading words', async () => {
     mockResolveCelexId.mockResolvedValueOnce('62017CO0999')
     mockFetchDocument.mockResolvedValueOnce(
-      '<html><body><p>A very short order with no numbered paragraphs.</p></body></html>',
+      'A very short order with no numbered paragraphs.',
     )
 
     const res = await handleEurlexStructure({ celex_id: '62017CO0999', language: 'ENG' })
@@ -194,12 +195,12 @@ describe('handleEurlexStructure() – consolidated CELEX (issue #86)', () => {
     '</body></html>'
 
   it('ST-CX1 – outlines a consolidated CELEX and echoes it for the follow-up fetch', async () => {
-    mockFetchDocument.mockResolvedValueOnce(CONSOLIDATED_XHTML)
+    mockFetchDocument.mockResolvedValueOnce(stripHtml(CONSOLIDATED_XHTML))
 
     const result = await handleEurlexStructure({ celex_id: '02015L2366-20250117', language: 'ENG' })
     const out = result.structuredContent as StructureResult
 
-    expect(mockFetchDocument).toHaveBeenCalledWith('02015L2366-20250117', 'ENG')
+    expect(mockFetchDocument).toHaveBeenCalledWith('02015L2366-20250117', 'ENG', 'plain')
     expect(out.celex_id).toBe('02015L2366-20250117')
     expect(out.source_url).toContain('/celex/02015L2366-20250117')
     expect(out.outline.map((e) => e.label)).toEqual(['TITLE I', 'Article 1', 'Article 5a'])

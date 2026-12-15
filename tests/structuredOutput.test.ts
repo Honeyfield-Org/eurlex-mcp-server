@@ -1,3 +1,4 @@
+import { stripHtml } from '../src/utils.js'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -173,7 +174,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   // Sensible defaults; individual tests override with mockResolvedValueOnce.
   mock.resolveCelexId.mockImplementation(async (i: { celex_id?: string }) => i.celex_id ?? '32016R0679')
-  mock.fetchDocument.mockResolvedValue(STRUCTURED_XHTML)
+  mock.fetchDocument.mockResolvedValue(stripHtml(STRUCTURED_XHTML))
   mock.effectDatesQuery.mockResolvedValue(null)
 })
 
@@ -347,7 +348,7 @@ describe('structuredContent conformance', () => {
       arguments: { celex_id: '32015L2366', format: 'plain', date: '2020-03-01' },
     })
     const out = consolidatedOutputSchema.parse(res.structuredContent)
-    expect(mock.fetchConsolidated).toHaveBeenCalledWith('dir', 2015, 2366, 'ENG', '2020-03-01')
+    expect(mock.fetchConsolidated).toHaveBeenCalledWith('dir', 2015, 2366, 'ENG', '2020-03-01', 'plain')
     expect(out.as_of_date).toBe('2020-03-01')
     expect(out.upcoming_consolidation_date).toBe('2024-04-08')
   })
@@ -401,7 +402,7 @@ describe('structuredContent conformance', () => {
   })
 
   it('eurlex_structure — happy: outline with offsets', async () => {
-    mock.fetchDocument.mockResolvedValueOnce(STRUCTURED_XHTML)
+    mock.fetchDocument.mockResolvedValueOnce(stripHtml(STRUCTURED_XHTML))
     const { client } = await connectedClient()
     const res = await client.callTool({ name: 'eurlex_structure', arguments: { celex_id: '32024R1689', language: 'ENG' } })
     const out = structureOutputSchema.parse(res.structuredContent)
@@ -410,7 +411,7 @@ describe('structuredContent conformance', () => {
   })
 
   it('eurlex_structure — edge: structureless document has a note and empty outline', async () => {
-    mock.fetchDocument.mockResolvedValueOnce('<html><body><p>An unstructured decision.</p></body></html>')
+    mock.fetchDocument.mockResolvedValueOnce('An unstructured decision.')
     const { client } = await connectedClient()
     const res = await client.callTool({ name: 'eurlex_structure', arguments: { celex_id: '32024D0001', language: 'ENG' } })
     const out = structureOutputSchema.parse(res.structuredContent)
@@ -518,7 +519,7 @@ describe('structuredContent conformance', () => {
       '<html><body>' +
       Array.from({ length: 350 }, (_, i) => `<p class="oj-ti-art">Article ${i + 1}</p>`).join('\n') +
       '</body></html>'
-    mock.fetchDocument.mockResolvedValueOnce(manyHeadings)
+    mock.fetchDocument.mockResolvedValueOnce(stripHtml(manyHeadings))
     const { client } = await connectedClient()
     const res = await client.callTool({ name: 'eurlex_structure', arguments: { celex_id: '32024R1689', language: 'ENG' } })
     const out = structureOutputSchema.parse(res.structuredContent)
