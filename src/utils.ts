@@ -1,16 +1,9 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { decodeHTMLStrict } from 'entities';
 
-/** HTML entity decodings applied after tag stripping. `&amp;` must run last so
- * an already-literal sequence like `&amp;lt;` (representing the text `&lt;`)
- * is not double-decoded into `<`. */
-const ENTITY_REPLACEMENTS: [RegExp, string][] = [
-  [/&nbsp;|&#160;/gi, ' '],
-  [/&lt;/gi, '<'],
-  [/&gt;/gi, '>'],
-  [/&quot;/gi, '"'],
-  [/&#39;|&apos;/gi, "'"],
-  [/&amp;/gi, '&'],
-];
+// A single line of legacy HTML can hold a whole directive (#112). Keep block
+// boundaries without splitting inline markup inside a name or an article label.
+const BLOCK_TAG = /^<\/?(?:p|div|hr|h[1-6]|li|dt|dd|tr|th|td|table|section|article)(?=[\s/>])/i;
 
 /** Tag-stripping passes applied by {@link stripTags}. End tags match through
  * `\b[^>]*>` — a browser treats `</script` (or `</style`) followed by
@@ -19,7 +12,6 @@ const ENTITY_REPLACEMENTS: [RegExp, string][] = [
 const TAG_STRIPPERS: RegExp[] = [
   /<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/gi,
   /<style\b[^>]*>[\s\S]*?<\/style\b[^>]*>/gi,
-  /<[^>]*>/g,
 ];
 
 /**
@@ -29,16 +21,30 @@ const TAG_STRIPPERS: RegExp[] = [
  * js/incomplete-multi-character-sanitization).
  */
 function stripTags(html: string): string {
-  let text = html;
+  // Reserve CR for a soft block break. Keep existing line breaks intact:
+  // two LFs around a bare number distinguish judgment paragraphs from lists.
+  let text = html.replace(/\r\n?/g, '\n');
   for (;;) {
     const before = text;
     for (const re of TAG_STRIPPERS) text = text.replace(re, '');
-    if (text === before) return text;
+    text = text.replace(/<[^>]*>/g, (tag) => {
+      // Preserve explicit breaks and the start of definition-list terms.
+      // Legacy judgments put their paragraph numbers in <dt> (62000CJ0112).
+      if (/^<(?:br|dt)(?=[\s/>])/i.test(tag)) return '\n';
+      return BLOCK_TAG.test(tag) ? '\r' : '';
+    });
+    if (text === before) break;
   }
+  // Adjacent blocks need just one break, and none at an existing line edge.
+  return text
+    .replace(/^[ \t]+(?=\r)/gm, '')
+    .replace(/\r[ \t\r]*/g, '\r')
+    .replace(/^\r|\r$/gm, '')
+    .replace(/\r/g, '\n');
 }
 
 /**
- * Converts HTML/XHTML into compact plain text: strips tags, decodes common
+ * Converts HTML/XHTML into compact plain text: strips tags, decodes HTML
  * entities, collapses runs of horizontal whitespace, trims trailing
  * whitespace per line, and collapses 3+ consecutive newlines to 2.
  *
@@ -47,14 +53,10 @@ function stripTags(html: string): string {
  * biggest token saving for `plain` format output.
  */
 export function stripHtml(content: string): string {
-  let text = stripTags(content);
-
-  for (const [pattern, replacement] of ENTITY_REPLACEMENTS) {
-    text = text.replace(pattern, replacement);
-  }
-
-  return text
-    .replace(/[ \t]+/g, ' ')
+  // Decode once, after stripping, so &amp;lt; remains literal &lt; (#113).
+  return decodeHTMLStrict(stripTags(content))
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t\u00A0]+/g, ' ')
     .replace(/[ \t]+$/gm, '')
     .replace(/\n{3,}/g, '\n\n');
 }
@@ -170,7 +172,7 @@ export interface OutlineEntry {
   /**
    * Nesting-depth hint derived from the heading kind:
    * 1 = part / title / annex (top-level divisions), 2 = chapter, 3 = section,
-   * 4 = article (or a numbered CJEU judgment paragraph, in case law). Not a
+   * 4 = article (or a numbered case-law paragraph). Not a
    * strict tree — a compact ordering cue for rendering.
    */
   level: number;
@@ -198,9 +200,7 @@ export interface Outline {
 /**
  * Whitespace inside/around a heading line. EUR-Lex OJ markup separates a label
  * from its designator with either an ASCII space (e.g. GDPR "Article 5") or a
- * literal U+00A0 no-break space (e.g. AI Act renders "Article 5" with U+00A0) — stripHtml
- * collapses neither U+00A0 (its `[ \t]+` collapse is ASCII-only). Both must be
- * accepted everywhere a heading is matched.
+ * literal U+00A0 no-break space (AI Act). Accept both even on unnormalized input.
  */
 const HWS = ' \\t\\u00A0';
 const ROMAN = '[IVXLCDM]+';
@@ -211,6 +211,9 @@ const ROMAN = '[IVXLCDM]+';
  * = the number — mirroring the heading rules' capture convention.
  */
 const NUMBERED_PARAGRAPH_RE = new RegExp(`^([${HWS}]*)(\\d{1,4})[${HWS}]*$`);
+
+// AG opinions use both "1." on its own line and "1. Text" (#112).
+const OPINION_PARAGRAPH_RE = new RegExp(`^([${HWS}]*)(\\d{1,4})\\.(?=[${HWS}]|$)`);
 
 /**
  * Ordered heading rules. Each matches a WHOLE plain-text line — the line must be
@@ -261,13 +264,13 @@ const HEADING_RULES: HeadingRule[] = [
   {
     level: 4,
     re: new RegExp(
-      `^([${HWS}]*)(ARTICLE|Article|article|ARTIKEL|Artikel)[${HWS}]+(\\d+[a-z]?)[${HWS}]*$`,
+      `^([${HWS}]*)(ARTICLE|Article|article|ARTIKEL|Artikel)[${HWS}]+(\\d+[a-z]{0,2}|\\d+[${HWS}]+(?:bis|ter|quater)|premier)[${HWS}]*$`,
     ),
   },
   {
     level: 1,
     re: new RegExp(
-      `^([${HWS}]*)(ANNEX|Annex|ANHANG|Anhang|ANNEXE|Annexe)(?:[${HWS}]+(${ROMAN}|\\d+|[A-Z]))?[${HWS}]*$`,
+      `^([${HWS}]*)(ANNEX|Annex|ANHANG|Anhang|ANNEXE|Annexe)(?:[${HWS}]+(${ROMAN}[a-z]?|\\d+[a-z]?|[A-Z]))?[${HWS}]*$`,
     ),
   },
 ];
@@ -285,14 +288,15 @@ function matchHeading(line: string): MatchedHeading | null {
     const m = re.exec(line);
     if (!m) continue;
     const [, lead, keyword, designator] = m;
-    const label = designator ? `${keyword} ${designator}` : keyword;
+    const label = designator ? `${keyword} ${designator.replace(/\s+/g, ' ')}` : keyword;
     return { level, label, labelStart: lead.length };
   }
   return null;
 }
 
 /**
- * Recognizes a CJEU numbered judgment paragraph: a line that is ONLY a 1–4 digit
+ * AG paragraphs must follow the sequence from 1, ignoring unrelated numbers.
+ * Judgments instead have a line that is ONLY a 1–4 digit
  * number whose previous AND next line are both blank (empty after trim). CJEU
  * judgments number their paragraphs as bare-number lines set off by blank lines;
  * the blank-line adjacency is the false-positive guard against numbers that
@@ -303,13 +307,17 @@ function matchHeading(line: string): MatchedHeading | null {
 function matchNumberedParagraph(
   lines: string[],
   i: number,
+  expectedOpinionNumber?: number,
 ): { number: string; labelStart: number } | null {
-  const m = NUMBERED_PARAGRAPH_RE.exec(lines[i]);
+  const dotted = expectedOpinionNumber !== undefined && OPINION_PARAGRAPH_RE.exec(lines[i]);
+  const m = dotted || NUMBERED_PARAGRAPH_RE.exec(lines[i]);
   if (!m) return null;
+  const [, lead, number] = m;
+  if (expectedOpinionNumber !== undefined && number !== String(expectedOpinionNumber)) return null;
+  if (dotted) return { number, labelStart: lead.length };
   const prevBlank = i === 0 || lines[i - 1].trim() === '';
   const nextBlank = i === lines.length - 1 || lines[i + 1].trim() === '';
   if (!prevBlank || !nextBlank) return null;
-  const [, lead, number] = m;
   return { number, labelStart: lead.length };
 }
 
@@ -344,11 +352,12 @@ function subtitleAfter(lines: string[], i: number): string {
 export function parseOutline(
   plainText: string,
   maxEntries = 300,
-  opts: { numberedParagraphs?: boolean } = {},
+  opts: { numberedParagraphs?: boolean | 'opinion' } = {},
 ): Outline {
   const lines = plainText.split('\n');
   const entries: OutlineEntry[] = [];
   let offset = 0;
+  let nextParagraph = 1;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const h = matchHeading(line);
@@ -361,8 +370,13 @@ export function parseOutline(
         offset: offset + h.labelStart,
       });
     } else if (opts.numberedParagraphs) {
-      const p = matchNumberedParagraph(lines, i);
+      const p = matchNumberedParagraph(
+        lines,
+        i,
+        opts.numberedParagraphs === 'opinion' ? nextParagraph : undefined,
+      );
       if (p) {
+        nextParagraph = Number(p.number) + 1;
         entries.push({
           level: 4,
           label: `Paragraph ${p.number}`,

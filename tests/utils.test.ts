@@ -2,6 +2,26 @@ import { describe, it, expect } from 'vitest'
 import { stripHtml, toolError, processContent } from '../src/utils.js'
 
 describe('stripHtml()', () => {
+  it('decodes named, decimal and hex references once, after stripping tags (#113)', () => {
+    const raw = '<p>&Ouml; &uuml; &szlig; &sect; &hellip; &#8211; &#x2500; &#x1F600; &#039;</p>'
+    expect(stripHtml(raw)).toBe("Ö ü ß § … – ─ 😀 '")
+    expect(stripHtml('&amp;uuml; &#38;lt; &unknown; &lt;b&gt; AT&T &notable')).toBe(
+      '&uuml; &lt; &unknown; <b> AT&T &notable',
+    )
+    expect(processContent(raw, 'xhtml', 1000).content).toBe(raw)
+  })
+
+  it('normalizes CRLF, lone CR and encoded line breaks before compacting blank lines', () => {
+    expect(stripHtml('A\r\n\r\n \r\nB\rC&#13;&#10;D')).toBe('A\n\nB\nC\nD')
+  })
+
+  it('separates adjacent blocks in legacy HTML while keeping inline text together', () => {
+    const raw = '<DIV><h2>Title</h2> <p class="a">Sch<b>mid</b>berger<br/>line</p></DIV><p>End</p>'
+    expect(stripHtml(raw)).toBe('Title\nSchmidberger\nline\nEnd')
+    expect(stripHtml('  <p>First</p>\n   <p>Second</p>')).toBe('First\nSecond')
+    expect(stripHtml('<table><tr><td>A</td><td>B</td></tr></table>')).toBe('A\nB')
+  })
+
   it('removes script and style tags with their content', () => {
     const input = '<html><script>if (a > b) { alert("x") }</script><p>Hello</p><style>.foo { color: red }</style></html>'
     const result = stripHtml(input)

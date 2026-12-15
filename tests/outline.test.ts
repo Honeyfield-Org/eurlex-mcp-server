@@ -100,6 +100,24 @@ describe('parseOutline() — casing variant (GDPR fixture: title-case "Section 1
 })
 
 describe('parseOutline() — variant / older structure (synthetic plain text)', () => {
+  it('recovers article boundaries and offsets in single-line directives (#113)', () => {
+    const plain = stripHtml(
+      '<p>Pr&eacute;ambule</p><p></p><p>Article 1 </p><p>Object of the Directive</p><p> Article 2</p><p>Definitions</p>',
+    )
+    const { entries } = parseOutline(plain)
+    expect(entries.map((e) => [e.label, e.title])).toEqual([
+      ['Article 1', 'Object of the Directive'],
+      ['Article 2', 'Definitions'],
+    ])
+    for (const e of entries) expect(plain.startsWith(e.label, e.offset)).toBe(true)
+  })
+
+  it('recognizes inserted articles, French designators and suffixed annexes only on whole lines', () => {
+    const labels = ['Article premier', 'Article 3 bis', 'Article 19aa', 'Artikel 10aa', 'ANNEX Ia']
+    const plain = [...labels, 'Article 3 bis applies.', 'Article 19abc', 'ANNEX Invalid'].join('\n')
+    expect(parseOutline(plain).entries.map((e) => e.label)).toEqual(labels)
+  })
+
   it('OV1 – detects TITLE, roman/numeric CHAPTER, lowercase-French "article", an annex with no number, and a letter-suffixed article', () => {
     const plain = [
       'PART I',
@@ -253,6 +271,15 @@ describe('parseOutline() — CJEU numbered paragraphs (case law)', () => {
     '',
     'By its first question, the referring court asks Y.',
   ].join('\n')
+
+  it('preserves definition-list paragraph markers after legacy judgment headings', () => {
+    const plain = stripHtml(
+      '<h3>Judgment</h3><br><br><p></p>\n   <dt>1\n   <dd></dd>\n   </dt>First' +
+        '\n<p></p><b><br>Costs</b><p></p>\n   <dt>2\n   <dd></dd>\n   </dt>Last',
+    )
+    const { entries } = parseOutline(plain, 300, { numberedParagraphs: true })
+    expect(entries.map((e) => e.label)).toEqual(['Paragraph 1', 'Paragraph 2'])
+  })
 
   it('PP1 – with { numberedParagraphs: true } detects the numbered paragraphs', () => {
     const { entries } = parseOutline(plain, 300, { numberedParagraphs: true })
