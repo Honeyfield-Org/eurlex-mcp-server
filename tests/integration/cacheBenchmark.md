@@ -40,6 +40,6 @@ there is reduced load on Cellar. The cold page still needs a download.
 
 To repeat the baseline on the original revision, copy the benchmark test into
 the same location there and run
-`CACHE_BENCH=mock pnpm run test:integration tests/integration/cacheBenchmark.test.ts`
-or set `CACHE_BENCH=live` for the network run. Compare hashes within the same
+`pnpm run test:integration --mode cache-bench-mock tests/integration/cacheBenchmark.test.ts`
+or use `--mode cache-bench-live` for the network run. Compare hashes within the same
 mode. Live content may change over time.

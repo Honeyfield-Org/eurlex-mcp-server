@@ -279,8 +279,9 @@ class HttpStatusError extends Error {
   constructor(
     message: string,
     public readonly status: number,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = 'HttpStatusError';
   }
 }
@@ -571,10 +572,9 @@ export class CellarClient {
   }
 
   /**
-   * Shared REST-GET logic for fetching a document from Cellar by CELEX identifier,
-   * used by both fetchDocument() and fetchConsolidated(). Handles content negotiation
-   * (Accept/Accept-Language), redirects, timeout, and 404/406/!ok status handling.
-   * Retries on network errors, timeouts, and HTTP 5xx (never on 4xx).
+   * Share the raw rendition and lazily derived plain text by CELEX and language.
+   * Translate 404/406 after the shared load so direct and consolidated callers
+   * each receive their own guidance and retain the original download error.
    */
   private async fetchCellarDocument(
     celexId: string,
@@ -588,10 +588,13 @@ export class CellarClient {
         raw: await this.downloadDocument(celexId, language),
       }));
     } catch (error) {
-      // Direct and consolidated reads may share a request, but their guidance differs.
       if (error instanceof HttpStatusError) {
-        if (error.status === 404) throw new HttpStatusError(context.notFoundError, 404);
-        if (error.status === 406) throw new HttpStatusError(context.notAcceptableError, 406);
+        if (error.status === 404) {
+          throw new HttpStatusError(context.notFoundError, 404, { cause: error });
+        }
+        if (error.status === 406) {
+          throw new HttpStatusError(context.notAcceptableError, 406, { cause: error });
+        }
       }
       throw error;
     }
@@ -599,6 +602,11 @@ export class CellarClient {
     return (document.plain ??= stripHtml(document.raw));
   }
 
+  /**
+   * Negotiate XHTML or HTML in the requested language and follow redirects.
+   * Each attempt has its own timeout. All readers share the same retry sequence
+   * for transient failures, pending renditions and empty bodies.
+   */
   private async downloadDocument(celexId: string, language: string): Promise<string> {
     const httpLang = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
     const url = `${CELLAR_REST_BASE}/${celexId}`;

@@ -38,7 +38,11 @@ export class TtlCache<V> {
     return entry.value;
   }
 
-  /** Share the complete load (including retries) and forget failures immediately. */
+  /**
+   * Share one load per key. A caller joining during backoff inherits only
+   * the remaining attempts. Cache null as a result, but share undefined
+   * and rejections only with current callers so later calls can retry.
+   */
   async getOrLoad(key: string, load: () => Promise<V>): Promise<V> {
     const cached = this.get(key);
     if (cached !== undefined) return cached;

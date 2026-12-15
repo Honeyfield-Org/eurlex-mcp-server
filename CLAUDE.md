@@ -148,7 +148,10 @@ Follow the schema → tool → client → registration chain:
 - **Retry** (`withRetry`): retries on network errors (`TypeError`), timeouts
   (`AbortError`/`TimeoutError`), HTTP 5xx, HTTP 202, and empty Cellar bodies
   (`EmptyBodyError`) — **never** 4xx. Backoff delays `[500, 1500]ms`
-  (`RETRY_DELAYS_MS`; `MAX_RETRIES` is derived from its length).
+  (`RETRY_DELAYS_MS`, with `MAX_RETRIES` derived from its length).
+  Each in-flight cache load has one retry budget. A reader joining during
+  backoff shares only the remaining attempts. After a failed load, the next
+  request starts with a fresh budget.
 - **Timeout**: 30s per request (`AbortSignal.timeout(REQUEST_TIMEOUT_MS)`); a
   timeout surfaces as an error suggesting the user narrow the query.
 - **TTL caches** (`TtlCache`, expiry checked on read, no timers): EuroVoc labels

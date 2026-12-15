@@ -2,8 +2,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { DOCUMENT_CACHE_TTL_MS, IDENTIFIER_CACHE_TTL_MS } from '../src/constants.js'
 import { CellarClient } from '../src/services/cellarClient.js'
-import { handleEurlexFetch } from '../src/tools/fetch.js'
-import { handleEurlexStructure } from '../src/tools/structure.js'
 import * as utils from '../src/utils.js'
 
 const celex = '32016R0679'
@@ -24,8 +22,19 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+// The handlers import a process-wide client. Reload them together so tests
+// can serve different fixtures for the same document without sharing cached text.
+async function freshHandlers() {
+  vi.resetModules()
+  const { handleEurlexFetch } = await import('../src/tools/fetch.js')
+  const { handleEurlexStructure } = await import('../src/tools/structure.js')
+  const utilities = await import('../src/utils.js')
+  return { handleEurlexFetch, handleEurlexStructure, utilities }
+}
+
 it('shares a lazy plain rendition across outline and pagination without decoding twice', async () => {
-  const strip = vi.spyOn(utils, 'stripHtml')
+  const { handleEurlexFetch, handleEurlexStructure, utilities } = await freshHandlers()
+  const strip = vi.spyOn(utilities, 'stripHtml')
   fetchMock.mockImplementation(async () => new Response(raw))
   const input = { celex_id: celex, language: 'ENG', max_chars: 1000, offset: 0 }
   const xhtml = await handleEurlexFetch({ ...input, format: 'xhtml' })
@@ -37,6 +46,47 @@ it('shares a lazy plain rendition across outline and pagination without decoding
   expect(page.structuredContent?.content).toBe('Article 1\nScope & <literal>')
   expect(page.structuredContent?.total_chars).toBe(outline.structuredContent!.total_chars)
   expect(strip).toHaveBeenCalledTimes(1)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('uses a fresh handler cache for the same CELEX and jumps to a nonzero offset', async () => {
+  const { handleEurlexFetch, handleEurlexStructure } = await freshHandlers()
+  const html = '<p>Intro &amp; context</p>\n<p>Article 5</p>\n<p>Principles</p>'
+  fetchMock.mockResolvedValueOnce(new Response(html))
+  const input = { celex_id: celex, language: 'ENG' }
+  const outline = await handleEurlexStructure(input)
+  const offset = outline.structuredContent!.outline[0].offset
+  expect(offset).toBe('Intro & context\n'.length)
+  const page = await handleEurlexFetch({ ...input, offset, format: 'plain', max_chars: 1000 })
+  expect(page.structuredContent?.content).toBe('Article 5\nPrinciples')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('a reader joining during the final backoff shares only the remaining attempt', async () => {
+  fetchMock.mockImplementation(async () => new Response('', { status: 503 }))
+  let late!: Promise<string>
+  const reader = new CellarClient({
+    retryDelayFn: async () => {
+      if (fetchMock.mock.calls.length === 2) {
+        late = reader.fetchDocument(celex, 'ENG', 'plain')
+      }
+    },
+  })
+  await expect(reader.fetchDocument(celex, 'ENG')).rejects.toThrow('Fetch error: 503')
+  await expect(late).rejects.toThrow('Fetch error: 503')
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
+it.each([404, 406])('keeps the original HTTP %i error as the cause', async (status) => {
+  fetchMock.mockResolvedValueOnce(new Response('', { status }))
+  await expect(client.fetchDocument(celex, 'ENG')).rejects.toMatchObject({
+    status,
+    cause: expect.objectContaining({
+      status,
+      message: `Fetch error: ${status}`,
+      stack: expect.any(String),
+    }),
+  })
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 

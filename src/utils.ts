@@ -179,12 +179,9 @@ export interface OutlineEntry {
   /** The heading's subtitle (the following non-empty line), or '' when there is none. */
   title: string;
   /**
-   * 0-based character offset of the label's first character WITHIN the processed
-   * plain text — i.e. within `stripHtml(raw)`, which is exactly the string
-   * `processContent(raw, 'plain', …)` slices. So `eurlex_fetch(celex, format:
-   * 'plain', offset)` starts reading precisely at this heading. This coupling is
-   * correct by construction: the parser measures offsets in the same string the
-   * fetch tool slices.
+   * Zero-based position of the heading in the plain rendition returned by
+   * `fetchDocument(…, 'plain')`. Passing it to `eurlex_fetch` for the same
+   * CELEX, language and plain format starts the page at this heading.
    */
   offset: number;
 }
@@ -337,13 +334,9 @@ function subtitleAfter(lines: string[], i: number): string {
 }
 
 /**
- * Extracts a document outline (chapters, sections, articles, annexes, …) from
- * ALREADY-PROCESSED plain text — the output of `stripHtml`, i.e. the exact string
- * `processContent(raw, 'plain', …)` slices. Heading offsets are therefore
- * positions the `eurlex_fetch` plain-text pagination can be steered to directly
- * (see OutlineEntry.offset). Detection is regex-on-plain-text (not XHTML-class
- * mapping) precisely so offsets are correct by construction rather than mapped
- * across the strip pipeline's entity-decode / whitespace-collapse steps.
+ * Extracts headings from the plain text that `eurlex_fetch` passes to
+ * `sliceContent`. Measure offsets after entity decoding and whitespace
+ * normalization so they point directly into the cached plain rendition.
  *
  * `maxEntries` caps the returned list (the outline stays compact for huge acts);
  * `total` still reports the full count and `truncated` flags the cap.

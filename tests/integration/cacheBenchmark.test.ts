@@ -6,8 +6,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { ToolResult } from '../../src/types.js'
 
 // Opt in explicitly. The normal integration suite should never generate benchmark traffic.
-const mode = process.env.CACHE_BENCH
-const live = mode === 'live'
+const mode = (import.meta as ImportMeta & { env: { MODE: string } }).env.MODE
+const live = mode === 'cache-bench-live'
 const rounds = live ? 1 : 7
 const celex_id = '32024R1689'
 const eli = 'reg/2024/1689'
@@ -35,7 +35,7 @@ async function handlers() {
 
 afterEach(() => vi.unstubAllGlobals())
 
-it.skipIf(mode !== 'mock' && !live)(
+it.skipIf(mode !== 'cache-bench-mock' && !live)(
   'measures AI Act reads and upstream requests',
   async () => {
     let rest = 0
@@ -68,7 +68,13 @@ it.skipIf(mode !== 'mock' && !live)(
       if (values.length === rounds) {
         const median = values.sort((a, b) => a - b)[Math.floor(rounds / 2)]
         process.stdout.write(
-          [mode, name, 'median_ms=' + median.toFixed(2), 'n=' + rounds, check].join(' ') + '\n',
+          [
+            live ? 'live' : 'mock',
+            name,
+            'median_ms=' + median.toFixed(2),
+            'n=' + rounds,
+            check,
+          ].join(' ') + '\n',
         )
       }
     }
