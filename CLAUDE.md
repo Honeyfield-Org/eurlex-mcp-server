@@ -141,7 +141,9 @@ Follow the schema → tool → client → registration chain:
    `eurlex_guide` prompt (`src/prompts/guide.ts`), the server instructions
    (`src/instructions.ts`, routing only, keep under 2048 chars) and `README.md` —
    they are kept in sync by hand. `tests/instructions.test.ts` fails if a
-   registered tool is missing from the instructions.
+   registered tool is missing from the instructions. Adding or removing a tool
+   also changes the tool count in `tests/smoke.test.ts` and the "12 tools"
+   mentions in this file.
 
 ### CellarClient internals
 
@@ -193,8 +195,10 @@ version-bump PR → merge to main → git tag v2.x.x → push tag
   → GitHub Release + npm publish (OIDC) + Docker build → ECR → gateway deploy (verified)
 ```
 
-The version bump goes through a PR like any other change. Pushing the `v*` tag
-then drives `release.yml`:
+PRs are squash-merged with a Conventional Commit title that names the issue
+(`feat(case-law): … (#89)`). Feature/fix PRs carry no version bump, so several
+can ship in one release. The version bump goes through a PR like any other
+change. Pushing the `v*` tag then drives `release.yml`:
 
 - **GitHub Release** via `softprops/action-gh-release` (auto-generated notes).
 - **npm publish** using **npm Trusted Publishing (OIDC)** — there is **no
@@ -210,7 +214,9 @@ then drives `release.yml`:
 - **Automatic**: every `v*` tag builds the image and `deploy.yml` re-points
   `:latest` at that tag and switches the gateway container. A verify step polls
   the live `initialize` response and **fails the run** if the reported version
-  doesn't match a semver tag.
+  doesn't match a semver tag. That only checks the version: after a release
+  that changes a Cellar query, call each affected tool once against the live
+  server.
 - **Rollback**: run the **Deploy Gateway** workflow manually
   (`workflow_dispatch`) with any existing ECR tag (e.g. `2.0.0`) — no rebuild,
   just a re-point + container switch.
@@ -273,7 +279,7 @@ a Cellar 3-letter code (default `ENG`, or `EURLEX_DEFAULT_LANGUAGE` if set — s
 
 | Tool | Purpose |
 |------|---------|
-| `eurlex_search` | Title-**substring** search over legislation (not full-text) |
+| `eurlex_search` | Title-**substring** search (not full-text) over acts and, via `resource_type`, case law |
 | `eurlex_fetch` | Full text of an act (by CELEX / ELI / OJ ref), paginated |
 | `eurlex_metadata` | Structured metadata (dates, in-force, authors, legal basis, EuroVoc, directory codes) |
 | `eurlex_citations` | Citation graph — cites / cited_by / both |
@@ -294,7 +300,28 @@ as server `instructions` on `initialize` (#88).
 ## Cellar Quirks Worth Knowing
 
 Probed against the live endpoint (see dated notes in `cellarClient.ts` /
-`identifiers.ts`):
+`identifiers.ts`).
+
+### Query rules
+
+- **Anchor first, never scan.** Start every query at a known resource (a typed
+  CELEX/ECLI/ELI literal, or a relation from the base act) and filter only what
+  hangs off it. A `REGEX` or `FILTER(STR(...))` over all literals of a property
+  times out once Cellar is under load, even if it was fast the day before
+  (`eurlex_consolidated`, 2026-12-03).
+- **Caps count results, not rows.** A `LIMIT` on a subquery that returns one row
+  per annotation silently truncates; group to the entity you return and report
+  `truncated`.
+- **Verify every new or changed query live before a release.** Unit tests mock
+  `fetch` and cannot catch a timeout. Run the exact generated query text against
+  the endpoint (or, if your environment cannot reach `publications.europa.eu`,
+  through the `eurlex_sparql` tool of a running instance), for a small and a
+  large act.
+- **Cellar has bad hours.** 504s and timeouts also hit queries that are normally
+  fast. Before blaming a query change, re-run a known-fast baseline query at the
+  same time; if that fails too, the endpoint is the problem, not the query.
+
+### Data quirks
 
 - **SPARQL latency**: typically 2–10s; broad single-word title searches are
   slower and can hit the 30s server timeout — narrow with `resource_type` or
@@ -376,7 +403,12 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   in-window rulings when an outer date filter is evaluated over the grouped
   subquery (live 2026-12-10, GDPR Art. 6 with `date_to=2023-06-30`: 14 of 18
   returned; #107). Tags lag about six months and
-  Treaty/Charter articles carry none.
+  Treaty/Charter articles carry none. Ranking: a ruling is `subject` if it
+  carries the interprets tag or cites the provision in paragraph 1 (the "This
+  request concerns the interpretation of …" paragraph — a heuristic, checked on
+  CJEU judgments only), `discussed` if it cites it in several paragraphs,
+  `mentioned` if in one. Some upstream tags are malformed (e.g. `A 82`) and
+  match nothing.
 - **NIM titles are member-state-language only** — stored on `cdm:work_title`
   (no per-language expression title) and returned **untranslated**; the
   `language` param on `eurlex_transposition` only sets the `eurlex_url` locale.
@@ -385,5 +417,4 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
 
 - User-facing docs + tool reference: `README.md` (keep in sync with tools).
 - Contributor guide: `CONTRIBUTING.md`.
-- In-repo API/data-model notes: `docs/`.
 - Cellar SPARQL endpoint: <https://publications.europa.eu/webapi/rdf/sparql>
