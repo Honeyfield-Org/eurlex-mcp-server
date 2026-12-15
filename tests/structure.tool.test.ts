@@ -145,6 +145,19 @@ describe('handleEurlexStructure()', () => {
     },
   )
 
+  it('skips numbered contents and subheadings before standalone AG markers', async () => {
+    const plain = stripHtml(
+      '<p>1. First topic</p><p>2. Second topic</p><p>Introduction</p>' +
+        '<p>1.</p><p>First paragraph</p><p>2. Subheading</p><p>2.</p><p>Second paragraph</p>',
+    )
+    mockFetchDocument.mockResolvedValueOnce(plain)
+    const out = parse(await handleEurlexStructure({ celex_id: '62018CC0311', language: 'ENG' }))
+    expect(out.outline.map((e) => e.offset)).toEqual([
+      plain.indexOf('1.\nFirst paragraph'),
+      plain.indexOf('2.\nSecond paragraph'),
+    ])
+  })
+
   it('keeps dotted lists out of CRLF judgment outlines (#112)', async () => {
     const plain = stripHtml('Judgment\r\n\r\n 1\r\n\r\nFirst\r\n\r\n1.\r\n\r\n2. List')
     mockFetchDocument.mockResolvedValueOnce(plain)

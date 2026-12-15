@@ -36,6 +36,7 @@ function stripTags(html: string): string {
     if (text === before) break;
   }
   // Adjacent blocks need just one break, and none at an existing line edge.
+  // Multiline anchors also treat CR as a line edge, so collapse adjacent CRs first.
   return text
     .replace(/^[ \t]+(?=\r)/gm, '')
     .replace(/\r[ \t\r]*/g, '\r')
@@ -215,6 +216,19 @@ const NUMBERED_PARAGRAPH_RE = new RegExp(`^([${HWS}]*)(\\d{1,4})[${HWS}]*$`);
 // AG opinions use both "1." on its own line and "1. Text" (#112).
 const OPINION_PARAGRAPH_RE = new RegExp(`^([${HWS}]*)(\\d{1,4})\\.(?=[${HWS}]|$)`);
 
+// Contents and subheadings can start with the expected "N. Text" (62018CC0311).
+// Prefer a standalone "N." for that number, keeping inline markers for the rest.
+function standaloneOpinionMarkers(lines: string[]): Map<number, number> {
+  const markers = new Map<number, number>();
+  for (const [i, line] of lines.entries()) {
+    const match = /^(\d{1,4})\.$/.exec(line.trim());
+    if (!match) continue;
+    const number = Number(match[1]);
+    if (!markers.has(number)) markers.set(number, i);
+  }
+  return markers;
+}
+
 /**
  * Ordered heading rules. Each matches a WHOLE plain-text line — the line must be
  * nothing but the marker word plus its designator — which is what distinguishes a
@@ -355,6 +369,8 @@ export function parseOutline(
   opts: { numberedParagraphs?: boolean | 'opinion' } = {},
 ): Outline {
   const lines = plainText.split('\n');
+  const markers =
+    opts.numberedParagraphs === 'opinion' ? standaloneOpinionMarkers(lines) : undefined;
   const entries: OutlineEntry[] = [];
   let offset = 0;
   let nextParagraph = 1;
@@ -370,12 +386,9 @@ export function parseOutline(
         offset: offset + h.labelStart,
       });
     } else if (opts.numberedParagraphs) {
-      const p = matchNumberedParagraph(
-        lines,
-        i,
-        opts.numberedParagraphs === 'opinion' ? nextParagraph : undefined,
-      );
-      if (p) {
+      const p = matchNumberedParagraph(lines, i, markers ? nextParagraph : undefined);
+      const preferredLine = markers?.get(nextParagraph);
+      if (p && (preferredLine === undefined || preferredLine === i)) {
         nextParagraph = Number(p.number) + 1;
         entries.push({
           level: 4,

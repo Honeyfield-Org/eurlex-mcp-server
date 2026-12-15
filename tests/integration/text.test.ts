@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { sharedCellarClient } from '../../src/services/cellarClient.js'
 import { handleEurlexFetch } from '../../src/tools/fetch.js'
 import { handleEurlexStructure } from '../../src/tools/structure.js'
+import { parseOutline, stripHtml } from '../../src/utils.js'
 
 describe('Cellar plain text and outline offsets (#112, #113)', () => {
   // Counts verified against id/name="pointN" anchors or legacy <dt> terms. These documents
@@ -41,6 +42,23 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
     },
     60_000,
   )
+
+  it('Schrems II AG offsets match the body anchors, including after the outline cap', async () => {
+    const input = { celex_id: '62018CC0311', language: 'ENG' }
+    const raw = await sharedCellarClient.fetchDocument(input.celex_id, input.language, 'xhtml')
+    const plain = stripHtml(raw)
+    // The contents also starts with 1., 2., 3. Count offsets from Cellar's actual
+    // point anchors, subtracting the one marker inserted per preceding paragraph.
+    const marked = stripHtml(raw.replace(/(id="point\d+"[^>]*>)/gi, '$1\uE000'))
+    expect(marked.replaceAll('\uE000', '')).toBe(plain)
+    const offsets = Array.from(marked.matchAll(/\uE000/g), (m, i) => m.index! - i)
+    expect(offsets).toHaveLength(343)
+    const all = parseOutline(plain, 1000, { numberedParagraphs: 'opinion' })
+    expect(all.entries.map((e) => e.offset)).toEqual(offsets)
+    const result = await handleEurlexStructure(input)
+    expect(result.structuredContent).toMatchObject({ total_headings: 343, truncated: true })
+    expect(result.structuredContent?.outline.map((e) => e.offset)).toEqual(offsets.slice(0, 300))
+  }, 60_000)
 
   it.each(['31995L0046', '31977L0388'])(
     '%s separates articles in legacy HTML',
