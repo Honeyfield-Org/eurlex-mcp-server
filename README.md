@@ -406,6 +406,7 @@ pnpm build
 | `pnpm test` | Run unit tests |
 | `pnpm test:watch` | Run tests in watch mode |
 | `pnpm test:integration` | Run integration tests (hits real API) |
+| `pnpm test:audit` | Run the weekly regression checks against live Cellar data |
 | `pnpm benchmark` | Run the [offline cache benchmark](tests/integration/cacheBenchmark.md) |
 | `pnpm benchmark:live` | Run the same workflows once against Cellar |
 | `pnpm start` | Start production server |
@@ -417,6 +418,11 @@ pnpm test              # unit tests
 pnpm test:integration  # integration tests (hits real API)
 pnpm test:integration tests/integration/effectDates.integration.test.ts  # one file — no "--"
 ```
+
+The [Cellar live audit](.github/workflows/cellar-audit.yml) runs every Tuesday at
+05:17 UTC and can also be started from GitHub Actions. It checks all twelve tools,
+including whether outline offsets lead to the right text and whether date filters
+preserve the expected judgments. Pull request checks run offline.
 
 ## Limitations
 

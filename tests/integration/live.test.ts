@@ -20,7 +20,13 @@ const TIMEOUT = 60_000 // 60 seconds per test (Cellar SPARQL can be slow)
 describe('Phase 5 – Live Validation', () => {
   // V1: SPARQL Endpoint erreichbar (POST) → HTTP 200, JSON response
   it('V1: SPARQL endpoint is reachable and returns results', async () => {
-    const { results } = await client.sparqlQuery('Datenschutz-Grundverordnung', { limit: 1 })
+    // Bound the live title scan to the act’s year and match the query language.
+    const { results } = await client.sparqlQuery('Datenschutz-Grundverordnung', {
+      language: 'DEU',
+      date_from: '2016-01-01',
+      date_to: '2016-12-31',
+      limit: 1,
+    })
     expect(Array.isArray(results)).toBe(true)
     expect(results.length).toBeGreaterThanOrEqual(1)
 
@@ -35,6 +41,8 @@ describe('Phase 5 – Live Validation', () => {
   it('V2: AI Act is findable via title search (CELEX 32024R1689)', async () => {
     const { results } = await client.sparqlQuery('künstliche Intelligenz', {
       language: 'DEU',
+      date_from: '2024-01-01',
+      date_to: '2024-12-31',
       limit: 50,
     })
 
@@ -46,6 +54,8 @@ describe('Phase 5 – Live Validation', () => {
   it('V3: DSGVO is findable via title search (CELEX 32016R0679)', async () => {
     const { results } = await client.sparqlQuery('Datenschutz-Grundverordnung', {
       language: 'DEU',
+      date_from: '2016-01-01',
+      date_to: '2016-12-31',
       limit: 50,
     })
 

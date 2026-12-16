@@ -24,6 +24,7 @@
     "benchmark": "vitest run --mode cache-bench-mock --config vitest.integration.config.ts tests/integration/cacheBenchmark.test.ts",
     "benchmark:live": "vitest run --mode cache-bench-live --config vitest.integration.config.ts tests/integration/cacheBenchmark.test.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:audit": "vitest run --config vitest.integration.config.ts --no-file-parallelism --reporter=verbose --reporter=junit --outputFile.junit=coverage/cellar-audit.xml tests/integration/audit.test.ts tests/integration/text.test.ts tests/integration/caseLawIdentifiers.test.ts tests/integration/searchDocuments.test.ts tests/integration/effectDates.integration.test.ts",
     "typecheck": "tsc --noEmit",
     "typecheck:tests": "tsc -p tsconfig.test.json",
     "lint": "eslint src",
