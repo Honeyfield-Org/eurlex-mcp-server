@@ -40,15 +40,13 @@ export const SESSION_TTL_MS = 30 * 60 * 1000;
 export const RETRY_DELAYS_MS = [500, 1500] as const;
 export const MAX_RETRIES = RETRY_DELAYS_MS.length;
 
-// {4,30} — supports parenthesized corrigenda suffixes, e.g. 32023D2454(02)
-export const CELEX_REGEX = /^\d[A-Z0-9()]{4,30}$/;
+// Permit separators only in treaty texts (12016E/TXT) and national measures
+// (72022L2555AUT_202500243). Ordinary IDs include corrigenda such as 32023D2454(02).
+const CELEX = /\d[A-Z0-9()]{4,30}|1\d{4}[A-Z]\/TXT|7\d{4}[A-Z]\d{4}[A-Z]{3}_\d{1,17}/;
+export const CELEX_REGEX = new RegExp(`^(?:${CELEX.source})$`);
 
-// CELEX_REGEX, or the CELEX of a consolidated version: sector 0 plus a
-// "-YYYYMMDD" suffix, e.g. "02016R0679-20160504" (issue #86). Only the tools
-// that read a document's text (eurlex_fetch, eurlex_structure) accept it;
-// Cellar serves a consolidated version through the same REST path as any
-// other CELEX. The hyphen and digits are safe in that URI path segment.
-export const DOCUMENT_CELEX_REGEX = /^(?:\d[A-Z0-9()]{4,30}|0[A-Z0-9()]{4,30}-\d{8})$/;
+// Only fetch and structure also accept dated consolidations (#86).
+export const DOCUMENT_CELEX_REGEX = new RegExp(`^(?:${CELEX.source}|0[A-Z0-9()]{4,30}-\\d{8})$`);
 
 // In-memory caches expire on read. EuroVoc and notice lookups cache a
 // legitimate null result. Unresolved ELI/OJ lookups return undefined to

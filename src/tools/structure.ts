@@ -1,12 +1,12 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-import { CELLAR_REST_BASE } from '../constants.js';
 import {
   structureInputSchema,
   structureSchema,
   structureOutputSchema,
 } from '../schemas/structureSchema.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
+import { cellarDocumentUrl } from '../services/identifiers.js';
 import type { StructureResult, ToolResult } from '../types.js';
 import { parseOutline, toCallToolResult, toolError } from '../utils.js';
 
@@ -41,7 +41,7 @@ export async function handleEurlexStructure(input: {
       truncated,
       total_chars: plain.length,
       outline: entries,
-      source_url: `${CELLAR_REST_BASE}/${celexId}`,
+      source_url: cellarDocumentUrl(celexId),
     };
 
     if (entries.length === 0) {

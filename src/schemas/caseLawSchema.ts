@@ -79,16 +79,11 @@ export const caseLawSchema = z
       'Language of the title, as a Cellar 3-letter code (any of the 24 official EU languages, e.g. DEU, ENG, FRA, POL, SPA). A ruling with no title in this language yields no result.',
     ),
     limit: z.number().int().min(1).max(50).default(10).describe('Maximum number of results'),
-    date_from: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
+    date_from: z.iso
+      .date()
       .optional()
       .describe('Filter from this judgment date onward, format YYYY-MM-DD'),
-    date_to: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional()
-      .describe('Filter up to this judgment date, format YYYY-MM-DD'),
+    date_to: z.iso.date().optional().describe('Filter up to this judgment date, format YYYY-MM-DD'),
   })
   .strict();
 

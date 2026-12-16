@@ -32,6 +32,19 @@ async function freshHandlers() {
   return { handleEurlexFetch, handleEurlexStructure, utilities }
 }
 
+it('encodes a treaty CELEX as one path segment in downloads, notices and source links', async () => {
+  const { handleEurlexFetch, handleEurlexStructure } = await freshHandlers()
+  const input = { celex_id: '12016E/TXT', language: 'ENG' }
+  const expected = 'https://publications.europa.eu/resource/celex/12016E%2FTXT'
+  fetchMock.mockResolvedValueOnce(new Response(raw))
+  const page = await handleEurlexFetch({ ...input, format: 'plain', max_chars: 1000, offset: 0 })
+  expect(page.structuredContent).toMatchObject({ celex_id: input.celex_id, source_url: expected })
+  expect((await handleEurlexStructure(input)).structuredContent?.source_url).toBe(expected)
+  fetchMock.mockResolvedValueOnce(new Response('', { status: 404 }))
+  await client.effectDatesQuery(input.celex_id)
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([expected, expected])
+})
+
 it('shares a lazy plain rendition across outline and pagination without decoding twice', async () => {
   const { handleEurlexFetch, handleEurlexStructure, utilities } = await freshHandlers()
   const strip = vi.spyOn(utilities, 'stripHtml')

@@ -1,3 +1,6 @@
+import { CELLAR_REST_BASE } from '../constants.js';
+import { LANGUAGE_CODES } from '../languages.js';
+
 /**
  * Pure (network-free) normalization of the two alternative document identifiers
  * accepted by eurlex_fetch / eurlex_metadata next to a raw CELEX ID:
@@ -23,6 +26,11 @@
  *     inferred from the OJ reference. A SPARQL lookup is the only correct path.
  */
 
+/** Keep a CELEX such as 12016E/TXT in one REST path segment. */
+export function cellarDocumentUrl(celexId: string): string {
+  return `${CELLAR_REST_BASE}/${encodeURIComponent(celexId)}`;
+}
+
 /** Base of the ELI literal stored in `cdm:resource_legal_eli`. */
 const ELI_LITERAL_BASE = 'http://data.europa.eu/eli/';
 
@@ -31,15 +39,15 @@ const OJ_RESOURCE_BASE = 'http://publications.europa.eu/resource/oj/';
 
 /**
  * An ELI path is `{type}/{year}/{number}` (e.g. "reg/2016/679"), optionally with
- * further segments such as the "/oj" OJ-version marker. `type` is lowercase
- * letters/underscores (reg, dir, dec, reg_impl, …); `year` is four digits; the
+ * further segments such as the "/oj" OJ-version marker. `type` uses letters
+ * and underscores (reg, dir, dec, reg_impl, C, …); `year` is four digits; the
  * remaining segments are the natural number and any qualifier.
  */
 const ELI_PATH_REGEX = /^[a-z][a-z_]*\/\d{4}\/[0-9a-z()._-]+(\/[0-9a-z()._-]+)*$/i;
 
-/** A full ELI URL on either the data.europa.eu or publications.europa.eu host. */
+/** A full ELI URL on a recognized EU host, optionally with a query or fragment. */
 const ELI_URL_REGEX =
-  /^https?:\/\/(?:data\.europa\.eu\/eli|publications\.europa\.eu\/resource\/eli)\/(.+)$/i;
+  /^https?:\/\/(?:(?:data|eur-lex)\.europa\.eu\/eli|publications\.europa\.eu\/resource\/eli)\/([^?#]+)(?:[?#].*)?$/i;
 
 /**
  * OJ reference in the post-2023 scheme: an "OJ:" prefix (case-insensitive)
@@ -80,17 +88,30 @@ export function normalizeEliToCanonicalUri(input: string): string {
     throw new Error(`Invalid ELI "${input}". ${ELI_EXAMPLES}`);
   }
 
-  // The base-act ELI in Cellar always ends in "/oj"; add it for the short form.
-  // A dated ELI names a consolidated version instead, stored with its date as
-  // the last segment (probed 2026-12-04: "eli/dir/2015/2366/2025-01-17" ->
-  // CELEX 02015L2366-20250117, issue #86), so it gets no suffix.
+  // Cellar matches ELI paths exactly. Fold only known act types and the OJ
+  // marker. Series C (e.g. C/1999/202/1/oj) and qualifiers can be case-sensitive.
   const segments = path.split('/');
-  const last = segments[segments.length - 1];
-  if (last.toLowerCase() !== 'oj' && !isEliVersionDate(last)) {
-    path = `${path}/oj`;
+  if (/^(?:reg|dir|dec)(?:_[a-z]+)*$/i.test(segments[0])) {
+    segments[0] = segments[0].toLowerCase();
   }
 
-  return `${ELI_LITERAL_BASE}${path}`;
+  // Localized ELIs end in /oj/eng or /YYYY-MM-DD/deu. The
+  // expression language is not part of the work-level ELI stored in Cellar.
+  const version = segments.at(-2)?.toLowerCase();
+  const language = segments.at(-1)?.toUpperCase();
+  if (
+    version &&
+    (version === 'oj' || isEliVersionDate(version)) &&
+    LANGUAGE_CODES.some((code) => code === language)
+  ) {
+    segments.pop();
+  }
+  const last = segments[segments.length - 1];
+  // Dated consolidations end in the date itself (#86).
+  if (last.toLowerCase() === 'oj') segments[segments.length - 1] = 'oj';
+  else if (!isEliVersionDate(last)) segments.push('oj');
+
+  return ELI_LITERAL_BASE + segments.join('/');
 }
 
 /**

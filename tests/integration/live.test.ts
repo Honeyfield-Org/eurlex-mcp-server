@@ -450,7 +450,7 @@ describe('Phase 5 – Live Validation', () => {
 
     // Second number of joined cases C-293/12 & C-594/12: VALUES misses, title scan finds 62012CJ0293.
     const joined = await client.caseLawQuery({
-      query: 'C-594/12',
+      query: 'Rs. C–594/2012',
       court: 'any',
       type: 'JUDG',
       language: 'ENG',

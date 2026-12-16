@@ -101,6 +101,21 @@ describe('buildCaseLawQuery()', () => {
     expect(sparql).toContain('FILTER(?date <= "2021-12-31"^^xsd:date)')
   })
 
+  it('compares ISO days for interpreting judgments before applying the row limit', () => {
+    const sparql = client.buildCaseLawQuery(
+      params({
+        related_celex: '32016R0679',
+        date_from: '2023-06-22',
+        date_to: '2023-06-30',
+        limit: 1,
+      }),
+    )
+    expect(sparql).toContain('FILTER(SUBSTR(STR(?date), 1, 10) >= "2023-06-22")')
+    expect(sparql).toContain('FILTER(SUBSTR(STR(?date), 1, 10) <= "2023-06-30")')
+    expect(sparql).not.toContain('^^xsd:date')
+    expect(sparql).toMatch(/ORDER BY DESC\(\?date\)\nLIMIT 3$/)
+  })
+
   it('CL13 – language code is embedded as the language-authority URI suffix', () => {
     const sparql = client.buildCaseLawQuery(params({ query: 'Schrems', language: 'POL' }))
     expect(sparql).toContain('authority/language/POL>')
@@ -873,6 +888,30 @@ describe('case-number CELEX fast-path (#97)', () => {
     expect(secondOpt.body).toContain('CONTAINS(LCASE(STR(?title)), LCASE("C-594/12"))')
     expect(result.total).toBe(1)
     expect(result.results[0].celex).toBe('62012CJ0293')
+  })
+
+  it.each(['Case C-594/12', 'Rs. C–594/2012', 'C 594/12', 'C-0594/12', 'Affaire C‑594/12'])(
+    'normalizes %s on a joined-case fallback',
+    async (query) => {
+      mockBindings([])
+      mockBindings([])
+      await client.caseLawQuery(params({ query }))
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+      expect(mockFetch.mock.calls[0][1].body).toContain('62012CJ0594')
+      expect(mockFetch.mock.calls[1][1].body).toContain('LCASE("C-594/12")')
+      expect(mockFetch.mock.calls[1][1].body).toContain('LCASE("C‑594/12")')
+    },
+  )
+
+  it.each([
+    ['Aff. 26/62', '26/62'],
+    ['Case T–0042/2009', 'T-42/09'],
+    ['Case C 601/2015 PPU', 'C-601/15 PPU'],
+    ['T-201/04 R', 'T-201/04 R'],
+    ['C-311/18 Schrems', 'C-311/18 Schrems'],
+  ])('normalizes standalone case numbers only in anchored title filters (%s)', (query, expected) => {
+    const sparql = client.buildCaseLawQuery(params({ query, related_celex: '32016R0679' }))
+    expect(sparql).toContain(`LCASE("${expected}")`)
   })
 
   it('CL-CN6 – contradictory court/prefix filter short-circuits with empty result and zero requests', async () => {
