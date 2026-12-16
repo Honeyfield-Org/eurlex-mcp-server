@@ -13,10 +13,21 @@ describe('normalizeEliToCanonicalUri()', () => {
   it.each([
     'REG/2016/679',
     'Reg/2016/679/OJ',
+    'reg/2016/679/oj/eng',
     'https://eur-lex.europa.eu/eli/reg/2016/679/oj',
     'https://eur-lex.europa.eu/eli/REG/2016/679/OJ/eng?locale=en#art_5',
   ])('canonicalizes %s to the same act', (eli) => {
     expect(normalizeEliToCanonicalUri(eli)).toBe('http://data.europa.eu/eli/reg/2016/679/oj')
+  })
+
+  it.each([
+    'C/1999/202/1/oj',
+    'C/2016/101/1/corrigendum/2016-06-01/oj',
+    'reg/2016/679/AnnexA/oj',
+  ])('preserves case-sensitive ELI path segments in %s', (path) => {
+    const expected = 'http://data.europa.eu/eli/' + path
+    expect(normalizeEliToCanonicalUri(path)).toBe(expected)
+    expect(normalizeEliToCanonicalUri(expected + '/DEU')).toBe(expected)
   })
 
   it('retains the exact version in a localized EUR-Lex link', () => {
@@ -85,10 +96,15 @@ describe('normalizeEliToCanonicalUri()', () => {
 })
 
 describe.each([CELEX_REGEX, DOCUMENT_CELEX_REGEX])('CELEX forms %s', (re) => {
-  it.each(['12016E/TXT', '12016M/TXT', '12016P/TXT', '72022L2555AUT_202500243'])(
-    'accepts %s as returned by Cellar',
-    (id) => expect(id).toMatch(re),
-  )
+  it.each([
+    '12016E/TXT',
+    '12016M/TXT',
+    '12016P/TXT',
+    '72022L2555AUT_202500243',
+    '72002F0584HRV_202608635',
+    '72002D0584HRV_1',
+    '72002R0584HRV_1',
+  ])('accepts treaty and national measure formats such as %s', (id) => expect(id).toMatch(re))
   it.each([
     '12016E//TXT',
     '12016E/../TXT',
@@ -96,6 +112,8 @@ describe.each([CELEX_REGEX, DOCUMENT_CELEX_REGEX])('CELEX forms %s', (re) => {
     '32016R0679/TXT',
     '32016R0679_1',
     '72022L2555AUT_',
+    '72002_0584HRV_1',
+    '72002F0584HRV_1/TXT',
   ])('rejects malformed or unrelated separators in %s', (id) => expect(id).not.toMatch(re))
 })
 

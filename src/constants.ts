@@ -42,7 +42,7 @@ export const MAX_RETRIES = RETRY_DELAYS_MS.length;
 
 // Permit separators only in treaty texts (12016E/TXT) and national measures
 // (72022L2555AUT_202500243). Ordinary IDs include corrigenda such as 32023D2454(02).
-const CELEX = /\d[A-Z0-9()]{4,30}|1\d{4}[A-Z]\/TXT|7\d{4}L\d{4}[A-Z]{3}_\d{1,17}/;
+const CELEX = /\d[A-Z0-9()]{4,30}|1\d{4}[A-Z]\/TXT|7\d{4}[A-Z]\d{4}[A-Z]{3}_\d{1,17}/;
 export const CELEX_REGEX = new RegExp(`^(?:${CELEX.source})$`);
 
 // Only fetch and structure also accept dated consolidations (#86).

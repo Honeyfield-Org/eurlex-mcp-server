@@ -73,6 +73,17 @@ describe('Cellar case law and identifiers', () => {
     ).toBe('32016R0679')
   }, 60_000)
 
+  it.each([
+    ['C/1999/202/1/oj', '41999A0716(01)'],
+    ['http://data.europa.eu/eli/C/2016/101/1/corrigendum/2016-06-01/oj', '52016XC0317(01)R(01)'],
+  ])(
+    'resolves case-sensitive OJ series C ELI %s',
+    async (eli, celex) => {
+      expect(await client.resolveEliToCelex(eli)).toBe(celex)
+    },
+    60_000,
+  )
+
   it('reads the Charter using its literal CELEX', async () => {
     const result = await handleEurlexFetch({
       celex_id: '12016P/TXT',
@@ -85,15 +96,19 @@ describe('Cellar case law and identifiers', () => {
     expect(result.structuredContent?.content).toMatch(/Charter of Fundamental Rights/i)
   }, 60_000)
 
-  it('accepts CELEX IDs returned by national transposition queries', async () => {
-    const { results } = await client.transpositionQuery({
-      celex_id: '32022L2555',
-      language: 'ENG',
-      limit: 20,
-    })
-    expect(results.length).toBeGreaterThan(0)
-    for (const { celex } of results) {
-      expect(metadataInputSchema.parse({ celex_id: celex }).celex_id).toBe(celex)
-    }
-  }, 60_000)
+  it.each(['32022L2555', '32002F0584'])(
+    'accepts national measure IDs for %s',
+    async (celex_id) => {
+      const { results } = await client.transpositionQuery({
+        celex_id,
+        language: 'ENG',
+        limit: 20,
+      })
+      expect(results.length).toBeGreaterThan(0)
+      for (const { celex } of results) {
+        expect(metadataInputSchema.parse({ celex_id: celex }).celex_id).toBe(celex)
+      }
+    },
+    60_000,
+  )
 })

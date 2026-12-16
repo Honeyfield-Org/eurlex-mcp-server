@@ -207,7 +207,9 @@ Searches EU legal acts by **title substring** -- a contiguous, case-insensitive 
 
 ### eurlex_fetch
 
-For `eurlex_fetch`, `eurlex_structure` and `eurlex_metadata`, pass CELEX IDs exactly as returned, including the slash in `12016E/TXT` or the underscore in a national measure such as `72022L2555AUT_202500243`. Cellar may lack full text or a translated title for a national measure. You can also paste an ELI link such as `https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng`. The `language` parameter controls the response language.
+For `eurlex_fetch`, `eurlex_structure` and `eurlex_metadata`, pass CELEX IDs exactly as returned, including the slash in `12016E/TXT` or the underscore in a national measure such as `72022L2555AUT_202500243`. Cellar may lack full text or a translated title for a national measure.
+
+You can also paste an ELI link such as `https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng`. Preserve the original capitalization of the path, including the uppercase `C` in `C/1999/202/1/oj`. The `language` parameter controls the response language.
 
 Retrieve the full text of a document, identified by **exactly one** of `celex_id`, `eli`, or `oj_ref`. Long documents are paginated: the response includes `returned_chars`, `total_chars`, and `next_offset` (pass it as the next call's `offset` to keep reading; `next_offset` is `null` once there's nothing left).
 
