@@ -12,7 +12,7 @@ export const eurovocSchema = z
       .min(2)
       .max(500)
       .describe(
-        "EuroVoc concept: a label (e.g. 'artificial intelligence') or a URI (e.g. 'http://eurovoc.europa.eu/4424')",
+        "EuroVoc concept: a label (e.g. 'artificial intelligence') or a URI (e.g. 'https://eurovoc.europa.eu/3030')",
       ),
     resource_type: z.enum(RESOURCE_TYPES).default('any').describe('Document type filter'),
     language: LANGUAGE_ENUM.default(DEFAULT_LANGUAGE).describe(

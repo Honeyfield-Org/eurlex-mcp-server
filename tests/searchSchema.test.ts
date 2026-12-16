@@ -112,3 +112,8 @@ describe('searchSchema', () => {
     expect(() => searchSchema.parse({ query: 'test', extra: 'field' })).toThrow(ZodError)
   })
 })
+
+it.each(['date_from', 'date_to'])('checks calendar dates for %s', (field) => {
+  expect(searchSchema.safeParse({ query: 'test', [field]: '2024-02-30' }).success).toBe(false)
+  expect(searchSchema.safeParse({ query: 'test', [field]: '2024-02-29' }).success).toBe(true)
+})

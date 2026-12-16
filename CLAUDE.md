@@ -82,6 +82,7 @@ src/
 ├── services/
 │   ├── caseNumber.ts     # Pure: CJEU case-number parser & sector-6 CELEX candidate expansion (#97)
 │   ├── cellarClient.ts   # ALL SPARQL + REST: CellarClient class, withRetry, TTL caches, escapeSparqlString
+│   ├── cellarParts.ts    # Pure parser for numbered items in Cellar HTTP 300 responses
 │   ├── cellarNotice.ts   # Pure parser: typed effect dates (EV/MA) from the Cellar REST object notice
 │   ├── effectDates.ts    # Pure: entry-into-force heuristic + merge of typed notice dates into MetadataResult
 │   ├── identifiers.ts    # Pure (network-free) ELI / OJ-ref → canonical-URI normalization
@@ -418,6 +419,12 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   CJEU judgments only), `discussed` if it cites it in several paragraphs,
   `mentioned` if in one. Some upstream tags are malformed (e.g. `A 82`) and
   match nothing.
+- **Multipart proposals** such as `52021PC0206` can return HTTP 300 with
+  non-contiguous numbered items (`DOC_1`, `DOC_3`) under one manifestation.
+  Keep all parts in the shared document cache so plain offsets stay aligned.
+- **EuroVoc** concept URIs use HTTP in the graph. Match the exact
+  language-tagged preferred label first, then try request-language and
+  cross-language substrings. Group by CELEX before limiting documents.
 - **NIM titles are member-state-language only** — stored on `cdm:work_title`
   (no per-language expression title) and returned **untranslated**; the
   `language` param on `eurlex_transposition` only sets the `eurlex_url` locale.
