@@ -124,6 +124,7 @@ describe('buildSparqlQuery() – filtered resource type binding', () => {
 // ===========================================================================
 describe('resolveEurovocLabel() – language + deterministic order', () => {
   it('T2-3a – filters label language to the request language lowercase code', async () => {
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({ results: { bindings: [{ concept: { value: 'http://eurovoc.europa.eu/1' } }] } }),
@@ -131,11 +132,12 @@ describe('resolveEurovocLabel() – language + deterministic order', () => {
     const client = new CellarClient()
     await client.resolveEurovocLabel('Datenschutz', 'DEU')
 
-    const body = sparqlBody(0)
+    const body = sparqlBody(1)
     expect(body).toContain('FILTER(LANG(?label) = "de")')
   })
 
   it('T2-3b – orders exact case-insensitive match first, then shortest label', async () => {
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({ results: { bindings: [{ concept: { value: 'http://eurovoc.europa.eu/1' } }] } }),
@@ -143,7 +145,7 @@ describe('resolveEurovocLabel() – language + deterministic order', () => {
     const client = new CellarClient()
     await client.resolveEurovocLabel('data protection', 'ENG')
 
-    const body = sparqlBody(0)
+    const body = sparqlBody(1)
     expect(body).toContain('ORDER BY DESC(LCASE(STR(?label)) = LCASE("data protection")) STRLEN(STR(?label))')
     expect(body).toContain('LIMIT 1')
     // Still namespace-scoped for performance

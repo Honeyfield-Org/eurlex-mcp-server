@@ -50,9 +50,11 @@ import {
   parseCaseNumber,
 } from './caseNumber.js';
 import { parseNoticeEffectDates } from './cellarNotice.js';
+import { cellarPartUrls } from './cellarParts.js';
 import { selectEntryIntoForce } from './effectDates.js';
 import {
   cellarDocumentUrl,
+  eurovocUri,
   isEliVersionDate,
   normalizeEliToCanonicalUri,
   normalizeOjRefToResourceUri,
@@ -190,7 +192,6 @@ interface CountSparqlResponse {
 interface SparqlResponse {
   results: {
     bindings: {
-      work: SparqlBindingValue;
       celex: SparqlBindingValue;
       title: SparqlBindingValue;
       date?: SparqlBindingValue;
@@ -542,24 +543,19 @@ export class CellarClient {
     const sparql = this.buildSparqlQuery(fullParams);
 
     const data = await this.executeSparql<SparqlResponse>(sparql);
-    const lang = fullParams.language;
+    return { results: this.searchResults(data, fullParams.language, fullParams.limit), sparql };
+  }
 
-    const results = data.results.bindings.map((binding) => {
-      const celex = binding.celex.value;
-      return {
-        celex,
-        title: binding.title.value,
-        date: binding.date?.value ?? '',
-        type: binding.resType.value,
-        eurlex_url: `${EURLEX_BASE}/${LANGUAGE_ISO_MAP[lang] ?? DEFAULT_ISO}/TXT/?uri=CELEX:${celex}`,
-      };
-    });
-
-    // The SPARQL query has no ORDER BY (see buildSparqlQuery) and oversamples the
-    // LIMIT, so we sort/dedup/slice client-side here (shared with caseLawQuery()).
-    const limited = sortDedupSlice(results, fullParams.limit);
-
-    return { results: limited, sparql };
+  private searchResults(data: SparqlResponse, language: string, limit: number): SearchResult[] {
+    const httpLang = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
+    const rows = data.results.bindings.map((b) => ({
+      celex: b.celex.value,
+      title: b.title.value,
+      date: b.date?.value ?? '',
+      type: b.resType.value,
+      eurlex_url: `${EURLEX_BASE}/${httpLang}/TXT/?uri=CELEX:${b.celex.value}`,
+    }));
+    return sortDedupSlice(rows, limit);
   }
 
   /**
@@ -616,44 +612,74 @@ export class CellarClient {
     const url = cellarDocumentUrl(celexId);
 
     return this.withRetry(async () => {
-      const response = await fetch(url, {
-        method: 'GET',
+      const options = {
         headers: {
-          // Prefer XHTML but accept legacy HTML: many older documents (most CJEU
-          // case law) hold only a text/html datastream, and Cellar 404s a
-          // single-type xhtml request against them. Cellar honours the preference
-          // order, still serving XHTML where it exists.
+          // Prefer XHTML but allow legacy HTML (e.g. older judgments).
           Accept: 'application/xhtml+xml, text/html',
           'Accept-Language': httpLang,
         },
-        redirect: 'follow',
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
+      };
+      const response = await fetch(url, { ...options, method: 'GET', redirect: 'follow' });
+      if (response.status !== 300) return this.readRendition(response);
 
-      // 202 Accepted: Cellar is still generating the rendition (ok===true, so this
-      // must precede the response.ok check). Retryable — surfacing the placeholder
-      // body as success would give downstream callers no signal to fall back.
-      if (response.status === 202) {
+      // One timeout and retry budget covers the whole rendition. Never cache or
+      // return an incomplete proposal if an annex fails to download.
+      const page = `${EURLEX_BASE}/${httpLang}/TXT/?uri=CELEX:${celexId}`;
+      const urls = cellarPartUrls(await response.text());
+      if (!urls) {
         throw new HttpStatusError(
-          'Cellar is still generating this document rendition (HTTP 202). Retry in a few seconds.',
-          202,
+          `Document ${celexId} has ambiguous alternatives (HTTP 300). Select a rendition at ${page}`,
+          300,
         );
       }
-
-      if (!response.ok) {
-        throw new HttpStatusError(`Fetch error: ${response.status}`, response.status);
+      const parts: string[] = [];
+      for (const part of urls) {
+        // Inspect 3xx without following the link or retrying a redirect as a network error.
+        const item = await fetch(part, { ...options, redirect: 'manual' });
+        const mime = item.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+        if (
+          (item.status >= 300 && item.status < 500) ||
+          (item.status === 200 &&
+            mime &&
+            !['application/xhtml+xml', 'text/html', 'text/plain'].includes(mime))
+        ) {
+          // A missing part is not a missing CELEX. Leave 202 and 5xx to the retry policy.
+          const name = part.slice(part.lastIndexOf('/') + 1);
+          throw new Error(
+            `Document ${celexId} could not be assembled. ${name} returned HTTP ${item.status} (${mime ?? 'unknown format'}). See ${page}`,
+          );
+        }
+        parts.push(await this.readRendition(item));
       }
-
-      const body = await response.text();
-      // Never return an empty/whitespace-only body as a successful document: a 2xx
-      // with a blank body is Cellar mid-render (see EmptyBodyError). Retryable.
-      if (body.trim() === '') {
-        throw new EmptyBodyError(
-          'Cellar returned an empty document body. The rendition may still be generating — retry in a few seconds.',
-        );
-      }
-      return body;
+      return parts.join('\n\n');
     });
+  }
+
+  private async readRendition(response: Response): Promise<string> {
+    // 202 Accepted: Cellar is still generating the rendition (ok===true, so this
+    // must precede the response.ok check). Retryable — surfacing the placeholder
+    // body as success would give downstream callers no signal to fall back.
+    if (response.status === 202) {
+      throw new HttpStatusError(
+        'Cellar is still generating this document rendition (HTTP 202). Retry in a few seconds.',
+        202,
+      );
+    }
+
+    if (!response.ok) {
+      throw new HttpStatusError(`Fetch error: ${response.status}`, response.status);
+    }
+
+    const body = await response.text();
+    // Never return an empty/whitespace-only body as a successful document: a 2xx
+    // with a blank body is Cellar mid-render (see EmptyBodyError). Retryable.
+    if (body.trim() === '') {
+      throw new EmptyBodyError(
+        'Cellar returned an empty document body. The rendition may still be generating — retry in a few seconds.',
+      );
+    }
+    return body;
   }
 
   /**
@@ -758,9 +784,12 @@ export class CellarClient {
       // defeats Virtuoso's (P,O,S) index lookup and caused >30s timeouts on
       // GDPR/DSA/etc.; matching the typed literal directly answers in <1s.
       `  ?work cdm:resource_legal_id_celex "${escapeSparqlString(celexId)}"^^xsd:string .`,
-      `  ?expr cdm:expression_belongs_to_work ?work .`,
-      `  ?expr cdm:expression_uses_language <http://publications.europa.eu/resource/authority/language/${lang}> .`,
-      `  ?expr cdm:expression_title ?titleRaw .`,
+      // National measures may have no expression in this language at all.
+      '  OPTIONAL {',
+      '    ?expr cdm:expression_belongs_to_work ?work .',
+      `    ?expr cdm:expression_uses_language <http://publications.europa.eu/resource/authority/language/${lang}> .`,
+      '    ?expr cdm:expression_title ?titleRaw .',
+      '  }',
       '  OPTIONAL { ?work cdm:work_date_document ?dateDocRaw . }',
       '  OPTIONAL { ?work cdm:resource_legal_date_entry-into-force ?dateForceRaw . }',
       '  OPTIONAL { ?work cdm:resource_legal_date_end-of-validity ?dateEndRaw . }',
@@ -829,7 +858,10 @@ export class CellarClient {
       throw new Error(`No metadata found for CELEX: ${celexId}`);
     }
 
-    const binding = data.results.bindings[0];
+    // A CELEX can have single-language sibling works (#104). Keep choosing
+    // a translated work when available, even after making the title optional.
+    const binding =
+      data.results.bindings.find((row) => row.title?.value) ?? data.results.bindings[0];
     const httpLang = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
 
     const splitConcat = (value: string | undefined): string[] => {
@@ -1624,21 +1656,8 @@ export class CellarClient {
    * Resolves a EuroVoc label to its concept URI via a lightweight SPARQL query.
    * Returns null if no matching concept is found in any official EU language.
    *
-   * Precision: labels are filtered to the request language, and results are ordered
-   * so an exact (case-insensitive) label match wins over a mere substring match, then
-   * the shortest label — a deterministic single winner instead of an arbitrary one.
-   *
-   * Cross-language fallback: a EuroVoc concept URI is language-independent — only
-   * its *labels* are per-language. Restricting attempt 1 to the request language
-   * means a caller who types an English term while the request language defaults
-   * to German gets a silent "0 results" that looks like "concept doesn't exist"
-   * but is really just a language mismatch (live-smoke finding, Task 7b). So when
-   * attempt 1 legitimately finds nothing, attempt 2 repeats the same query with
-   * the LANG() filter dropped entirely (still EuroVoc-namespace-scoped, still
-   * exact-match-preferred via the same ORDER BY) — a match in ANY language
-   * resolves the same concept. Only the FINAL outcome is cached under the
-   * label|language key: caching after attempt 1's null would permanently hide a
-   * fallback hit behind a stale "not found" for that language.
+   * Prefer an indexed exact match, then the best request-language substring,
+   * then a substring in any language. Cache only the final outcome.
    */
   async resolveEurovocLabel(label: string, language: string): Promise<string | null> {
     const cacheKey = `${label.toLowerCase()}|${language}`;
@@ -1649,42 +1668,36 @@ export class CellarClient {
     const escaped = escapeSparqlString(label);
     const langLower = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
 
-    const buildQuery = (filterToLanguage: boolean): string =>
-      [
+    const runQuery = async (mode: 'exact' | 'local' | 'all'): Promise<string | null> => {
+      // The exact language-tagged literal can use the predicate/object index.
+      // Keep substring and cross-language matches on a miss, including labels
+      // whose canonical capitalization differs from the caller's.
+      const exact = mode === 'exact';
+      const query = [
         'PREFIX skos: <http://www.w3.org/2004/02/skos/core#>',
         'SELECT ?concept WHERE {',
-        '  ?concept a skos:Concept .',
-        '  ?concept skos:prefLabel ?label .',
-        `  FILTER(STRSTARTS(STR(?concept), "http://eurovoc.europa.eu/"))`,
-        filterToLanguage ? `  FILTER(LANG(?label) = "${langLower}")` : '',
-        `  FILTER(CONTAINS(LCASE(STR(?label)), LCASE("${escaped}")))`,
+        // Scope substring lookups to EuroVoc rather than all SKOS vocabularies.
+        '  ?concept a <http://eurovoc.europa.eu/schema#ThesaurusConcept> .',
+        exact
+          ? `  ?concept skos:prefLabel "${escaped}"@${langLower} .`
+          : '  ?concept skos:prefLabel ?label .',
+        '  FILTER(STRSTARTS(STR(?concept), "http://eurovoc.europa.eu/"))',
+        mode === 'local' ? `  FILTER(LANG(?label) = "${langLower}")` : '',
+        exact ? '' : `  FILTER(CONTAINS(LCASE(STR(?label)), LCASE("${escaped}")))`,
         '}',
-        `ORDER BY DESC(LCASE(STR(?label)) = LCASE("${escaped}")) STRLEN(STR(?label))`,
+        exact ? '' : `ORDER BY DESC(LCASE(STR(?label)) = LCASE("${escaped}")) STRLEN(STR(?label))`,
         'LIMIT 1',
       ]
-        .filter((line) => line !== '')
+        .filter(Boolean)
         .join('\n');
 
-    const runQuery = async (filterToLanguage: boolean): Promise<string | null> => {
       const data = await this.executeSparql<{
         results: { bindings: { concept: { value: string } }[] };
-      }>(buildQuery(filterToLanguage));
-      const bindings = data.results.bindings;
-      return bindings.length > 0 ? bindings[0].concept.value : null;
+      }>(query);
+      return data.results.bindings[0]?.concept.value ?? null;
     };
 
-    // Attempt 1: request-language labels only (previous behaviour).
-    // Network/timeout/5xx errors propagate to the caller instead of being
-    // swallowed here — and are never cached (no catch-all).
-    let result = await runQuery(true);
-
-    // Attempt 2 (fallback): only tried when attempt 1 legitimately found
-    // nothing. Its errors propagate uncaught too, same as attempt 1's.
-    if (result === null) {
-      result = await runQuery(false);
-    }
-
-    return result;
+    return (await runQuery('exact')) ?? (await runQuery('local')) ?? runQuery('all');
   }
 
   /**
@@ -1698,50 +1711,38 @@ export class CellarClient {
     language: string,
     limit: number,
   ): string {
-    // 3-letter code = language-authority URI suffix (no mapping needed).
-    const lang = language;
+    const uri = eurovocUri(conceptUri);
+    if (!uri) throw new Error('Invalid EuroVoc URI. Resolve the label first.');
 
-    // Only accept URIs
-    if (!conceptUri.startsWith('http')) {
-      throw new Error(
-        `Invalid concept: expected a URI starting with http, got "${conceptUri}". Use resolveEurovocLabel() first.`,
-      );
-    }
-
-    // Reject angle brackets — they can break SPARQL IRI syntax
-    if (/[<>]/.test(conceptUri)) {
-      throw new Error(`Invalid URI: contains characters not allowed in SPARQL IRIs`);
-    }
-
-    if (/[\s"{}|\\^`]/.test(conceptUri)) {
-      throw new Error(`Invalid URI: contains characters not allowed in SPARQL IRIs`);
-    }
-
-    const conceptFilter = `  ?work cdm:work_is_about_concept_eurovoc <${conceptUri}> .`;
-
-    const typeFilter =
-      resourceType !== 'any'
-        ? `  ?work cdm:work_has_resource-type <http://publications.europa.eu/resource/authority/resource-type/${resourceType}> .`
-        : '';
-
+    // A work can have several resource types. Bind the requested one, and
+    // group by CELEX before LIMIT so duplicate works never consume a slot.
+    const typePatterns =
+      resourceType === 'any'
+        ? [
+            '  ?work cdm:work_has_resource-type ?resTypeUri .',
+            '  BIND(REPLACE(STR(?resTypeUri), "^.*/", "") AS ?resTypeRaw)',
+          ]
+        : [
+            `  ?work cdm:work_has_resource-type <http://publications.europa.eu/resource/authority/resource-type/${resourceType}> .`,
+            `  BIND("${resourceType}" AS ?resTypeRaw)`,
+          ];
     return [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
-      'PREFIX skos: <http://www.w3.org/2004/02/skos/core#>',
       'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
-      '',
-      'SELECT DISTINCT ?work ?celex ?title ?date ?resType WHERE {',
-      conceptFilter,
-      typeFilter,
+      // Virtuoso can leak another CELEX's date into MAX(xsd:date) here (concept
+      // 3030). ISO dates sort lexically, so aggregate strings before ORDER BY/LIMIT.
+      'SELECT ?celex (SAMPLE(?titleRaw) AS ?title) (MAX(STR(?dateRaw)) AS ?date) (MIN(?resTypeRaw) AS ?resType) WHERE {',
+      `  ?work cdm:work_is_about_concept_eurovoc <${uri}> .`,
+      ...typePatterns,
       '  ?work cdm:resource_legal_id_celex ?celex .',
-      '  ?work cdm:work_has_resource-type ?resTypeUri .',
-      '  BIND(REPLACE(STR(?resTypeUri), "^.*/", "") AS ?resType)',
-      `  ?expr cdm:expression_belongs_to_work ?work .`,
-      `  ?expr cdm:expression_uses_language <http://publications.europa.eu/resource/authority/language/${lang}> .`,
-      '  ?expr cdm:expression_title ?title .',
-      '  OPTIONAL { ?work cdm:work_date_document ?date . }',
-      `  FILTER NOT EXISTS { ?work cdm:do_not_index "true"^^xsd:boolean }`,
+      '  ?expr cdm:expression_belongs_to_work ?work .',
+      `  ?expr cdm:expression_uses_language <http://publications.europa.eu/resource/authority/language/${language}> .`,
+      '  ?expr cdm:expression_title ?titleRaw .',
+      '  OPTIONAL { ?work cdm:work_date_document ?dateRaw . }',
+      '  FILTER NOT EXISTS { ?work cdm:do_not_index "true"^^xsd:boolean }',
       '}',
-      'ORDER BY DESC(?date)',
+      'GROUP BY ?celex',
+      'ORDER BY DESC(?date) ?celex',
       `LIMIT ${limit}`,
     ].join('\n');
   }
@@ -1756,30 +1757,12 @@ export class CellarClient {
     language: string,
     limit: number,
   ): Promise<SearchResult[]> {
-    const isUri = concept.startsWith('http');
-    let conceptUri: string;
-
-    if (isUri) {
-      conceptUri = concept;
-    } else {
-      const resolved = await this.resolveEurovocLabel(concept, language);
-      if (resolved === null) {
-        return [];
-      }
-      conceptUri = resolved;
-    }
+    const conceptUri = eurovocUri(concept) ?? (await this.resolveEurovocLabel(concept, language));
+    if (!conceptUri) return [];
 
     const sparql = this.buildEurovocQuery(conceptUri, resourceType, language, limit);
-    const httpLang = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
-
     const data = await this.executeSparql<SparqlResponse>(sparql);
-    return data.results.bindings.map((b) => ({
-      celex: b.celex.value,
-      title: b.title.value,
-      date: b.date?.value ?? '',
-      type: b.resType.value,
-      eurlex_url: `${EURLEX_BASE}/${httpLang}/TXT/?uri=CELEX:${b.celex.value}`,
-    }));
+    return this.searchResults(data, language, limit);
   }
 
   /**

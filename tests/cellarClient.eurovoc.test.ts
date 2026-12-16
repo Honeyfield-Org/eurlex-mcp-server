@@ -17,7 +17,7 @@ describe('buildEurovocQuery()', () => {
     }).toThrow()
   })
 
-  it('E5 – uses URI directly when concept starts with http', () => {
+  it('E5 – uses a direct EuroVoc concept URI', () => {
     const client = new CellarClient()
     const sparql = client.buildEurovocQuery('http://eurovoc.europa.eu/4424', 'any', 'ENG', 10)
 
@@ -59,16 +59,12 @@ describe('resolveEurovocLabel()', () => {
 
     expect(uri).toBe('http://eurovoc.europa.eu/4424')
 
-    // Verify the SPARQL query is lightweight (queries skos:Concept, not documents)
     const sparqlSent = mockFetch.mock.calls[0][1].body as string
-    expect(sparqlSent).toContain('skos:Concept')
+    expect(sparqlSent).toContain('"artificial intelligence"@en')
     expect(sparqlSent).toContain('skos:prefLabel')
-    expect(sparqlSent).toContain('artificial intelligence')
     expect(sparqlSent).toContain('LIMIT 1')
-    // Must filter to EuroVoc namespace for performance
+    expect(sparqlSent).not.toContain('CONTAINS')
     expect(sparqlSent).toContain('STRSTARTS(STR(?concept), "http://eurovoc.europa.eu/")')
-    // Must filter the label to the request language
-    expect(sparqlSent).toContain('FILTER(LANG(?label) = "en")')
     // Should NOT contain document-related predicates
     expect(sparqlSent).not.toContain('work_is_about_concept_eurovoc')
   })
@@ -104,8 +100,9 @@ describe('resolveEurovocLabel()', () => {
   })
 
   it('returns null when no concept matches the label (in either the request language or the cross-language fallback)', async () => {
-    // Attempt 1 (request language) and attempt 2 (fallback, no LANG filter) both empty.
+    // Exact, local substring and cross-language substring all miss.
     mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
 
@@ -113,23 +110,23 @@ describe('resolveEurovocLabel()', () => {
     const uri = await client.resolveEurovocLabel('xyznonexistent123', 'DEU')
 
     expect(uri).toBeNull()
-    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(mockFetch).toHaveBeenCalledTimes(3)
   })
 
   it('escapes special characters in the label (in both the request-language and fallback query)', async () => {
     mockFetch
       .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
 
     const client = new CellarClient()
     await client.resolveEurovocLabel('data "protection', 'DEU')
 
-    const firstQuery = mockFetch.mock.calls[0][1].body as string
-    const secondQuery = mockFetch.mock.calls[1][1].body as string
-    expect(firstQuery).toContain('data \\"protection')
-    expect(firstQuery).not.toContain('data "protection')
-    expect(secondQuery).toContain('data \\"protection')
-    expect(secondQuery).not.toContain('data "protection')
+    expect(mockFetch).toHaveBeenCalledTimes(3)
+    for (const [, init] of mockFetch.mock.calls) {
+      expect(init.body).toContain('data \\"protection')
+      expect(init.body).not.toContain('data "protection')
+    }
   })
 })
 
@@ -145,32 +142,36 @@ describe('resolveEurovocLabel()', () => {
 // ===========================================================================
 describe('resolveEurovocLabel() cross-language fallback', () => {
   it('falls back to a language-unfiltered query when the request language has no match, and returns that hit', async () => {
-    // Attempt 1: request language (DEU / "de"), no match.
+    // Both exact and substring attempts in German miss.
     mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
-    // Attempt 2: fallback, no LANG filter — finds the English label.
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
+    // Cross-language fallback, no LANG filter — finds the English label.
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
-        results: { bindings: [{ concept: { type: 'uri', value: 'http://eurovoc.europa.eu/4038' } }] },
+        results: { bindings: [{ concept: { type: 'uri', value: 'http://eurovoc.europa.eu/5181' } }] },
       }),
     })
 
     const client = new CellarClient()
     const uri = await client.resolveEurovocLabel('data protection', 'DEU')
 
-    expect(uri).toBe('http://eurovoc.europa.eu/4038')
-    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(uri).toBe('http://eurovoc.europa.eu/5181')
+    expect(mockFetch).toHaveBeenCalledTimes(3)
 
-    const firstQuery = mockFetch.mock.calls[0][1].body as string
-    const secondQuery = mockFetch.mock.calls[1][1].body as string
+    const firstQuery = mockFetch.mock.calls[1][1].body as string
+    const secondQuery = mockFetch.mock.calls[2][1].body as string
 
-    // Attempt 1 is unchanged: filtered to the request language.
+    expect(mockFetch.mock.calls[0][1].body).toContain('"data protection"@de')
+    // After an exact miss, try a substring in the request language first.
+    expect(firstQuery).toContain('a <http://eurovoc.europa.eu/schema#ThesaurusConcept>')
+    expect(secondQuery).toContain('a <http://eurovoc.europa.eu/schema#ThesaurusConcept>')
     expect(firstQuery).toContain('FILTER(LANG(?label) = "de")')
 
-    // Attempt 2 (fallback) must NOT filter by language at all...
+    // The fallback must NOT filter by language at all...
     expect(secondQuery).not.toContain('FILTER(LANG(')
     // ...but must keep the EuroVoc namespace filter, the label match, and the
-    // same exact-match-preferred ORDER BY as attempt 1.
+    // same exact-match-preferred ORDER BY as the local substring query.
     expect(secondQuery).toContain('STRSTARTS(STR(?concept), "http://eurovoc.europa.eu/")')
     expect(secondQuery).toContain('CONTAINS(LCASE(STR(?label)), LCASE("data protection"))')
     expect(secondQuery).toContain('ORDER BY DESC(LCASE(STR(?label)) = LCASE("data protection")) STRLEN(STR(?label))')
@@ -180,48 +181,50 @@ describe('resolveEurovocLabel() cross-language fallback', () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
-        results: { bindings: [{ concept: { type: 'uri', value: 'http://eurovoc.europa.eu/4038' } }] },
+        results: { bindings: [{ concept: { type: 'uri', value: 'http://eurovoc.europa.eu/5181' } }] },
       }),
     })
 
     const client = new CellarClient()
     const uri = await client.resolveEurovocLabel('Datenschutz', 'DEU')
 
-    expect(uri).toBe('http://eurovoc.europa.eu/4038')
+    expect(uri).toBe('http://eurovoc.europa.eu/5181')
     expect(mockFetch).toHaveBeenCalledTimes(1)
   })
 
   it('caches the fallback result under the plain label|language key: a repeat call does not re-fetch', async () => {
     mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
-        results: { bindings: [{ concept: { type: 'uri', value: 'http://eurovoc.europa.eu/4038' } }] },
+        results: { bindings: [{ concept: { type: 'uri', value: 'http://eurovoc.europa.eu/5181' } }] },
       }),
     })
 
     const client = new CellarClient()
     const first = await client.resolveEurovocLabel('data protection', 'DEU')
-    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(mockFetch).toHaveBeenCalledTimes(3)
 
     const second = await client.resolveEurovocLabel('data protection', 'DEU')
 
-    expect(first).toBe('http://eurovoc.europa.eu/4038')
-    expect(second).toBe('http://eurovoc.europa.eu/4038')
-    // No 3rd fetch call: the fallback outcome was cached (not just attempt 1's null).
-    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(first).toBe('http://eurovoc.europa.eu/5181')
+    expect(second).toBe('http://eurovoc.europa.eu/5181')
+    // The fallback result was cached.
+    expect(mockFetch).toHaveBeenCalledTimes(3)
   })
 
   it('propagates an error from the fallback attempt instead of swallowing it (no catch-all)', async () => {
-    // Attempt 1 succeeds with a legitimate empty result...
+    // Both local requests return legitimate empty results...
     mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
-    // ...attempt 2 (fallback) fails on every retry.
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
+    // ...the cross-language fallback fails on every retry.
     mockFetch.mockRejectedValue(new TypeError('fetch failed'))
 
     const client = new CellarClient({ retryDelayFn: async () => {} })
     await expect(client.resolveEurovocLabel('something', 'DEU')).rejects.toThrow('fetch failed')
-    // 1 (attempt 1) + 1 initial + 2 retries (attempt 2) = 4 calls total.
-    expect(mockFetch).toHaveBeenCalledTimes(4)
+    // 2 misses + 1 initial + 2 retries = 5 calls total.
+    expect(mockFetch).toHaveBeenCalledTimes(5)
   })
 })
 
@@ -293,8 +296,9 @@ describe('eurovocQuery()', () => {
   })
 
   it('E8 – returns empty array when label resolves to no concept in either the request language or the fallback (non-existent label)', async () => {
-    // Label resolution: attempt 1 (request language) and attempt 2 (fallback) both empty.
+    // All three label lookups miss.
     mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
 
@@ -302,8 +306,8 @@ describe('eurovocQuery()', () => {
     const results = await client.eurovocQuery('xyznonexistent123', 'any', 'DEU', 10)
 
     expect(results).toEqual([])
-    // Should have made only 2 fetch calls (both label-resolution attempts), no document query
-    expect(mockFetch).toHaveBeenCalledTimes(2)
+    // Should have made only 3 label-resolution calls, no document query
+    expect(mockFetch).toHaveBeenCalledTimes(3)
   })
 })
 
@@ -363,7 +367,7 @@ describe('resolveEurovocLabel() caching', () => {
 
   it('CACHE-E3 – caches a legitimate `null` ("not found") result: second call does not hit fetch', async () => {
     // Both the request-language attempt and the cross-language fallback come up empty.
-    mockFetch.mockResolvedValueOnce(mockEmptyResponse()).mockResolvedValueOnce(mockEmptyResponse())
+    mockFetch.mockImplementation(async () => mockEmptyResponse())
 
     const client = new CellarClient()
     const first = await client.resolveEurovocLabel('xyznonexistent', 'DEU')
@@ -371,8 +375,8 @@ describe('resolveEurovocLabel() caching', () => {
 
     expect(first).toBeNull()
     expect(second).toBeNull()
-    // 2 calls for the first (request-language + fallback) attempt, 0 more for the cached repeat.
-    expect(mockFetch).toHaveBeenCalledTimes(2)
+    // 3 calls for the first (request-language + fallback) attempt, 0 more for the cached repeat.
+    expect(mockFetch).toHaveBeenCalledTimes(3)
   })
 
   it('CACHE-E4 – does NOT cache an error: the second call retries against fetch', async () => {
@@ -419,5 +423,61 @@ describe('resolveEurovocLabel() caching', () => {
     await client.resolveEurovocLabel('artificial intelligence', 'ENG')
 
     expect(mockFetch).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('EuroVoc identifiers and multi-type works', () => {
+  it('uses the canonical HTTP URI and groups before LIMIT, binding only the requested type', () => {
+    const query = new CellarClient().buildEurovocQuery(
+      'https://eurovoc.europa.eu/c_123abc',
+      'REG',
+      'ENG',
+      2,
+    )
+    expect(query).toContain('<http://eurovoc.europa.eu/c_123abc>')
+    expect(query).toContain('(MAX(STR(?dateRaw)) AS ?date)')
+    expect(query).toContain('BIND("REG" AS ?resType')
+    expect(query).not.toContain('?resTypeUri')
+    expect(query).toMatch(/GROUP BY \?celex[\s\S]*LIMIT 2/)
+  })
+
+  it('deduplicates CELEX rows and keeps the newest first even on an unordered response', async () => {
+    const row = (celex: string, date: string, type: string) => ({
+      celex: { value: celex },
+      title: { value: celex },
+      date: { value: date },
+      resType: { value: type },
+    })
+    mockFetch.mockResolvedValueOnce(
+      Response.json({
+        results: {
+          bindings: [
+            row('A', '2020-01-01', 'DIR'),
+            row('B', '2021-01-01', 'REG'),
+            row('B', '2021-01-01', 'REG_IMPL'),
+          ],
+        },
+      }),
+    )
+    const hits = await new CellarClient().eurovocQuery(
+      'https://eurovoc.europa.eu/3030',
+      'any',
+      'ENG',
+      2,
+    )
+    expect(hits.map((hit) => hit.celex)).toEqual(['B', 'A'])
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats a label starting with http as text', async () => {
+    mockFetch
+      .mockResolvedValueOnce(
+        Response.json({
+          results: { bindings: [{ concept: { value: 'http://eurovoc.europa.eu/3030' } }] },
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
+    await new CellarClient().eurovocQuery('http protocol', 'REG', 'ENG', 10)
+    expect(mockFetch.mock.calls[0][1].body).toContain('"http protocol"@en')
   })
 })

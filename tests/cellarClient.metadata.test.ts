@@ -515,4 +515,15 @@ describe('CellarClient – Metadata', () => {
       expect(mockFetch).toHaveBeenCalledTimes(1)
     })
   })
+
+  it('keeps untranslated works but prefers a sibling with a translated title', async () => {
+    const query = client.buildMetadataQuery('62021CJ0667', 'ENG')
+    expect(query).toMatch(
+      /OPTIONAL\s*\{\s*\?expr cdm:expression_belongs_to_work \?work\s*\.[^}]*language\/ENG>[^}]*expression_title \?titleRaw[^}]*\}/,
+    )
+    const dateDoc = { value: '2023-12-21' }
+    const bindings = [{ dateDoc }, { title: { value: 'Translated judgment' }, dateDoc }]
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings } }))
+    expect((await client.metadataQuery('62021CJ0667', 'ENG')).title).toBe('Translated judgment')
+  })
 })

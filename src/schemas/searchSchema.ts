@@ -22,16 +22,8 @@ export const searchSchema = z
       'Language of the title and full text, as a Cellar 3-letter code (any of the 24 official EU languages, e.g. DEU, ENG, FRA, POL, SPA)',
     ),
     limit: z.number().int().min(1).max(50).default(10).describe('Maximum number of results'),
-    date_from: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional()
-      .describe('Filter from this date onward, format YYYY-MM-DD'),
-    date_to: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional()
-      .describe('Filter up to this date, format YYYY-MM-DD'),
+    date_from: z.iso.date().optional().describe('Filter from this date onward, format YYYY-MM-DD'),
+    date_to: z.iso.date().optional().describe('Filter up to this date, format YYYY-MM-DD'),
   })
   .strict();
 

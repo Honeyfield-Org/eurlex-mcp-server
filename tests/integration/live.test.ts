@@ -191,8 +191,8 @@ describe('Phase 5 – Live Validation', () => {
   // concept label with the DEU default language. Before the cross-language
   // fallback, resolveEurovocLabel filtered "data protection" to German labels
   // only and silently returned 0 results ("concept doesn't exist"-looking, but
-  // really just a language mismatch). With the fallback, attempt 2 (no LANG
-  // filter) resolves the same eurovoc/4038 concept the English label matches.
+  // really just a language mismatch). With the fallback, the last attempt (no LANG
+  // filter) resolves the same eurovoc/5181 concept the English label matches.
   it('EV-FALLBACK-LIVE-1: eurlex_by_eurovoc with an English label and the DEU default finds results', async () => {
     const res = await handleEurlexByEurovoc({
       concept: 'data protection',

@@ -219,13 +219,17 @@ Retrieve the full text of a document, identified by **exactly one** of `celex_id
 | `eli` | string | no\* | -- | European Legislation Identifier, short (`reg/2016/679`) or full (`http://data.europa.eu/eli/reg/2016/679/oj`); resolved to a CELEX via Cellar. A dated ELI (`http://data.europa.eu/eli/dir/2015/2366/2025-01-17`) names a consolidated version and resolves only on an exact consolidation date |
 | `oj_ref` | string | no\* | -- | Post-2023 Official Journal reference, e.g. `"OJ:L_202401689"` (AI Act); resolved to a CELEX via Cellar |
 | `language` | string | no | `"ENG"` | Language: any of the 24 official EU languages (Cellar 3-letter code, e.g. `DEU`, `ENG`, `FRA`, `POL`, `SPA`) |
-| `format` | string | no | `"xhtml"` | Output format: `xhtml` (structured) or `plain` (tags stripped, whitespace collapsed, entities decoded) |
+| `format` | string | no | `"xhtml"` | Output format: `xhtml` (original markup) or `plain` (tags stripped, whitespace collapsed, entities decoded) |
 | `max_chars` | number | no | `20000` | Max characters returned per call (1000-50000) |
 | `offset` | number | no | `0` | Character offset into the processed document, for pagination |
 
 \* Provide exactly one of `celex_id`, `eli`, or `oj_ref`.
 
+For multipart proposals such as `52021PC0206`, the main text and annexes share one pagination sequence. In `xhtml` format the original documents follow each other, separated by a blank line. Use `plain` for offsets from `eurlex_structure`. If Cellar lists ambiguous alternatives, the error links to EUR-Lex for manual selection.
+
 ### eurlex_metadata
+
+If the requested translation is missing, the tool returns an empty `title` alongside the available metadata.
 
 Retrieve structured metadata for a document: dates (document, entry into force, application, end of validity, transposition), in-force status, authors, legal basis, EuroVoc descriptors, and directory codes. Identified by **exactly one** of `celex_id`, `eli`, or `oj_ref` (same identifier inputs as `eurlex_fetch`).
 
@@ -260,11 +264,11 @@ With `direction: "both"`, the two directions are queried and split evenly (rough
 
 ### eurlex_by_eurovoc
 
-Find documents by EuroVoc thesaurus concept (label or URI).
+Find documents by EuroVoc thesaurus concept. Both HTTP and HTTPS concept URIs work. Each CELEX counts once toward the limit, even when an act has multiple resource types.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `concept` | string | yes | -- | EuroVoc concept: label (e.g. `"artificial intelligence"`) or URI (e.g. `"http://eurovoc.europa.eu/4424"`) |
+| `concept` | string | yes | -- | EuroVoc concept: label (e.g. `"artificial intelligence"`) or URI (e.g. `"https://eurovoc.europa.eu/3030"`) |
 | `resource_type` | string | no | `"any"` | Document type filter (same values as `eurlex_search`) |
 | `language` | string | no | `"ENG"` | Language: any of the 24 official EU languages (Cellar 3-letter code, e.g. `DEU`, `ENG`, `FRA`, `POL`, `SPA`) |
 | `limit` | number | no | `10` | Max results (1-50) |

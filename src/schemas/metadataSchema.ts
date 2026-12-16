@@ -78,7 +78,7 @@ export const effectDateSchema = z.object({
  */
 export const metadataOutputSchema = z.object({
   celex_id: z.string(),
-  title: z.string(),
+  title: z.string().describe('Title in the requested language, or "" if unavailable'),
   date_document: z.string().nullable().describe('ISO date, or null when absent'),
   date_entry_into_force: z
     .string()

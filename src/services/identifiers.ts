@@ -135,3 +135,12 @@ export function normalizeOjRefToResourceUri(input: string): string {
   const resourceId = match[1].toUpperCase();
   return `${OJ_RESOURCE_BASE}${resourceId}`;
 }
+
+/** EuroVoc uses HTTP identifiers in the RDF graph, even for HTTPS links. */
+export function eurovocUri(input: string): string | null {
+  const value = input.trim();
+  if (!/^https?:\/\//i.test(value)) return null;
+  const match = /^https?:\/\/eurovoc\.europa\.eu\/([a-z0-9_-]+)\/?$/i.exec(value);
+  if (!match) throw new Error('Invalid EuroVoc URI. Use e.g. http://eurovoc.europa.eu/3030.');
+  return 'http://eurovoc.europa.eu/' + match[1];
+}

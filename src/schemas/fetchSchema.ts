@@ -37,7 +37,9 @@ export const fetchSchema = z
     format: z
       .enum(['xhtml', 'plain'])
       .default('xhtml')
-      .describe('Output format: xhtml=structured XHTML, plain=text with XHTML tags stripped'),
+      .describe(
+        'Use plain for text without tags. xhtml returns original markup. Multipart results contain separate documents joined by a blank line.',
+      ),
     max_chars: z
       .number()
       .int()

@@ -131,3 +131,15 @@ describe('handleEurlexByEurovoc()', () => {
     expect(mockEurovocQuery).not.toHaveBeenCalled()
   })
 })
+
+it('resolves http-prefixed labels through the label path', async () => {
+  mockResolveEurovocLabel.mockResolvedValueOnce(null)
+  await handleEurlexByEurovoc({
+    concept: 'http protocol',
+    language: 'ENG',
+    resource_type: 'any',
+    limit: 1,
+  })
+  expect(mockResolveEurovocLabel).toHaveBeenCalledWith('http protocol', 'ENG')
+  expect(mockEurovocQuery).not.toHaveBeenCalled()
+})
