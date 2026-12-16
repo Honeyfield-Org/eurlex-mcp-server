@@ -526,4 +526,20 @@ describe('CellarClient – Metadata', () => {
     mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings } }))
     expect((await client.metadataQuery('62021CJ0667', 'ENG')).title).toBe('Translated judgment')
   })
+
+  it.each(['1', 'true'])('prefers the indexed work when two siblings have a title (do_not_index=%s)', async (flag) => {
+    const sparse = { title: { value: 'Duplicate' }, doNotIndex: { value: flag } }
+    const indexed = { title: { value: 'Proposal' }, dateEnd: { value: '1989-06-20' } }
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings: [sparse, indexed] } }))
+    const result = await client.metadataQuery('51989PC0094', 'ENG')
+    expect(result.title).toBe('Proposal')
+    expect(result.date_end_of_validity).toBe('1989-06-20')
+    expect(mockFetch.mock.calls[0][1].body).toContain('cdm:do_not_index')
+  })
+
+  it('retains a lone work even if Cellar marks it do_not_index', async () => {
+    const bindings = [{ title: { value: 'Only work' }, doNotIndex: { value: '1' } }]
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings } }))
+    expect((await client.metadataQuery('51989PC0094', 'ENG')).title).toBe('Only work')
+  })
 })
