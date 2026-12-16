@@ -207,6 +207,8 @@ Searches EU legal acts by **title substring** -- a contiguous, case-insensitive 
 
 ### eurlex_fetch
 
+For `eurlex_fetch`, `eurlex_structure` and `eurlex_metadata`, pass CELEX IDs exactly as returned, including the slash in `12016E/TXT` or the underscore in a national measure such as `72022L2555AUT_202500243`. Cellar may lack full text or a translated title for a national measure. You can also paste an ELI link such as `https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng`. The `language` parameter controls the response language.
+
 Retrieve the full text of a document, identified by **exactly one** of `celex_id`, `eli`, or `oj_ref`. Long documents are paginated: the response includes `returned_chars`, `total_chars`, and `next_offset` (pass it as the next call's `offset` to keep reading; `next_offset` is `null` once there's nothing left).
 
 | Parameter | Type | Required | Default | Description |
@@ -286,6 +288,8 @@ Retrieve the consolidated version of a regulation, directive, or decision that a
 ### eurlex_case_law
 
 Search Court of Justice of the EU case law -- judgments, orders, and Advocate General opinions of the Court of Justice and the General Court. Provide **at least one** of `query`, `celex_id`, `ecli`, or `related_celex` (they may be combined). Each result gives `celex`, `ecli`, `title`, `date`, `type`, and `eurlex_url`. For case law prefer this tool over `eurlex_search`: it understands ECLIs and act-to-case-law relations.
+
+Standalone citations such as `Rs. C–594/2012` and `C 594/12` also work when a joined case requires a title search. The `date_from` and `date_to` filters include both calendar days.
 
 With `related_celex`, `provision` narrows the results to one article, paragraph, point or recital of that act, e.g. all rulings on Art. 17 GDPR. It reads Cellar's provision tags on both the "interprets" and the "cites" link, so it also finds rulings that only cite the provision. Each hit then carries `provision_match`: `relevance` (`subject` = tagged as interpreting the provision or citing it in paragraph 1, where the Court states what the case concerns; `discussed` = cited in two or more paragraphs; `mentioned` = one paragraph), `relations`, the matched Cellar `provisions` codes (e.g. `A17P1LD` = Art. 17(1)(d)), and the ruling's `citing_paragraphs` (usable with `eurlex_structure`'s `Paragraph N` offsets). Results are sorted by relevance, then number of citing paragraphs, then date; `total_matched` counts all matching rulings before `limit`, and `truncated` flags a hit row cap. Codes from `provisions` can be passed back as `provision`. The tags are incomplete: rulings from about the last six months carry none yet, some are tagged at article level only, and Treaty/Charter articles carry none -- query without `provision` for completeness.
 

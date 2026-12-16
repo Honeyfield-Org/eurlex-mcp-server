@@ -6,6 +6,11 @@ import {
 } from '../src/schemas/caseLawSchema.js'
 
 describe('caseLawSchema', () => {
+  it.each(['date_from', 'date_to'])('requires a real calendar day for %s', (field) => {
+    expect(caseLawSchema.safeParse({ [field]: '2024-02-29' }).success).toBe(true)
+    expect(caseLawSchema.safeParse({ [field]: '2024-02-30' }).success).toBe(false)
+  })
+
   it('applies defaults for court/type/language/limit', () => {
     const parsed = caseLawSchema.parse({ query: 'Schrems' })
     expect(parsed.court).toBe('any')

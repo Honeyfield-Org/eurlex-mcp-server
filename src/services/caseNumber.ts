@@ -141,6 +141,21 @@ export function parseCaseNumber(input: string): ParsedCaseNumber | null {
 }
 
 /**
+ * A joined case can lack its own judgment CELEX. Search its title using the
+ * usual short number even when the citation includes a localized prefix,
+ * spacing or a four-digit year. Leave free text and ancillary suffixes alone.
+ */
+export function caseNumberTitleQuery(input: string): string {
+  const parsed = parseCaseNumber(input);
+  if (!parsed) return input;
+  const citation = input.trim().replace(CASE_WORD_PREFIX_RE, '');
+  const prefix = PRE_1989_CASE_RE.test(citation) ? '' : `${parsed.court}-`;
+  const suffix = /(?:PPU|P)$/i.exec(citation)?.[0];
+  const year = String(parsed.year).slice(-2);
+  return `${prefix}${parsed.number}/${year}${suffix ? ' ' + suffix.toUpperCase() : ''}`;
+}
+
+/**
  * Expands a parsed CJEU case number into the candidate sector-6 CELEX IDs that
  * match the requested `court` and `type` filters (including `(01)`–`(05)`
  * multi-document variants, plus `CP` AG views for `C` cases under `type='any'`).

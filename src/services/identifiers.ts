@@ -1,3 +1,6 @@
+import { CELLAR_REST_BASE } from '../constants.js';
+import { LANGUAGE_CODES } from '../languages.js';
+
 /**
  * Pure (network-free) normalization of the two alternative document identifiers
  * accepted by eurlex_fetch / eurlex_metadata next to a raw CELEX ID:
@@ -23,6 +26,11 @@
  *     inferred from the OJ reference. A SPARQL lookup is the only correct path.
  */
 
+/** Keep a CELEX such as 12016E/TXT in one REST path segment. */
+export function cellarDocumentUrl(celexId: string): string {
+  return `${CELLAR_REST_BASE}/${encodeURIComponent(celexId)}`;
+}
+
 /** Base of the ELI literal stored in `cdm:resource_legal_eli`. */
 const ELI_LITERAL_BASE = 'http://data.europa.eu/eli/';
 
@@ -37,9 +45,9 @@ const OJ_RESOURCE_BASE = 'http://publications.europa.eu/resource/oj/';
  */
 const ELI_PATH_REGEX = /^[a-z][a-z_]*\/\d{4}\/[0-9a-z()._-]+(\/[0-9a-z()._-]+)*$/i;
 
-/** A full ELI URL on either the data.europa.eu or publications.europa.eu host. */
+/** A full ELI URL on a recognized EU host, optionally with a query or fragment. */
 const ELI_URL_REGEX =
-  /^https?:\/\/(?:data\.europa\.eu\/eli|publications\.europa\.eu\/resource\/eli)\/(.+)$/i;
+  /^https?:\/\/(?:(?:data|eur-lex)\.europa\.eu\/eli|publications\.europa\.eu\/resource\/eli)\/([^?#]+)(?:[?#].*)?$/i;
 
 /**
  * OJ reference in the post-2023 scheme: an "OJ:" prefix (case-insensitive)
@@ -84,13 +92,22 @@ export function normalizeEliToCanonicalUri(input: string): string {
   // A dated ELI names a consolidated version instead, stored with its date as
   // the last segment (probed 2026-12-04: "eli/dir/2015/2366/2025-01-17" ->
   // CELEX 02015L2366-20250117, issue #86), so it gets no suffix.
-  const segments = path.split('/');
-  const last = segments[segments.length - 1];
-  if (last.toLowerCase() !== 'oj' && !isEliVersionDate(last)) {
-    path = `${path}/oj`;
+  const segments = path.toLowerCase().split('/');
+  // Localized EUR-Lex links end in /oj/eng or /YYYY-MM-DD/deu. The
+  // expression language is not part of the work-level ELI stored in Cellar.
+  const version = segments.at(-2);
+  if (
+    urlMatch &&
+    version &&
+    (version === 'oj' || isEliVersionDate(version)) &&
+    LANGUAGE_CODES.some((code) => code.toLowerCase() === segments.at(-1))
+  ) {
+    segments.pop();
   }
+  const last = segments[segments.length - 1];
+  if (last !== 'oj' && !isEliVersionDate(last)) segments.push('oj');
 
-  return `${ELI_LITERAL_BASE}${path}`;
+  return ELI_LITERAL_BASE + segments.join('/');
 }
 
 /**

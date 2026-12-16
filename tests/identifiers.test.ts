@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { CELEX_REGEX, DOCUMENT_CELEX_REGEX } from '../src/constants.js'
 import {
   normalizeEliToCanonicalUri,
   normalizeOjRefToResourceUri,
@@ -9,6 +10,24 @@ import {
 // ===========================================================================
 
 describe('normalizeEliToCanonicalUri()', () => {
+  it.each([
+    'REG/2016/679',
+    'Reg/2016/679/OJ',
+    'https://eur-lex.europa.eu/eli/reg/2016/679/oj',
+    'https://eur-lex.europa.eu/eli/REG/2016/679/OJ/eng?locale=en#art_5',
+  ])('canonicalizes %s to the same act', (eli) => {
+    expect(normalizeEliToCanonicalUri(eli)).toBe('http://data.europa.eu/eli/reg/2016/679/oj')
+  })
+
+  it('retains the exact version in a localized EUR-Lex link', () => {
+    expect(
+      normalizeEliToCanonicalUri('https://eur-lex.europa.eu/eli/DIR/2015/2366/2025-01-17/deu'),
+    ).toBe('http://data.europa.eu/eli/dir/2015/2366/2025-01-17')
+    expect(() =>
+      normalizeEliToCanonicalUri('https://eur-lex.europa.eu.example/eli/reg/2016/679'),
+    ).toThrow()
+  })
+
   it('ID-E1 – short form gets the /oj suffix and the data.europa.eu base', () => {
     expect(normalizeEliToCanonicalUri('reg/2016/679')).toBe(
       'http://data.europa.eu/eli/reg/2016/679/oj'
@@ -63,6 +82,21 @@ describe('normalizeEliToCanonicalUri()', () => {
     expect(() => normalizeEliToCanonicalUri('reg/2016')).toThrow(/reg\/2016\/679/)
     expect(() => normalizeEliToCanonicalUri('')).toThrow(/Invalid ELI/)
   })
+})
+
+describe.each([CELEX_REGEX, DOCUMENT_CELEX_REGEX])('CELEX forms %s', (re) => {
+  it.each(['12016E/TXT', '12016M/TXT', '12016P/TXT', '72022L2555AUT_202500243'])(
+    'accepts %s as returned by Cellar',
+    (id) => expect(id).toMatch(re),
+  )
+  it.each([
+    '12016E//TXT',
+    '12016E/../TXT',
+    '12016E%2FTXT',
+    '32016R0679/TXT',
+    '32016R0679_1',
+    '72022L2555AUT_',
+  ])('rejects malformed or unrelated separators in %s', (id) => expect(id).not.toMatch(re))
 })
 
 describe('normalizeOjRefToResourceUri()', () => {

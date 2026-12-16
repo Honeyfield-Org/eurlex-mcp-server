@@ -1,8 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-import { CELLAR_REST_BASE } from '../constants.js';
 import { fetchSchema, fetchInputSchema, fetchOutputSchema } from '../schemas/fetchSchema.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
+import { cellarDocumentUrl } from '../services/identifiers.js';
 import type { FetchResult, ToolResult } from '../types.js';
 import { sliceContent, toCallToolResult, toolError } from '../utils.js';
 
@@ -45,7 +45,7 @@ export async function handleEurlexFetch(input: {
       total_chars,
       offset,
       next_offset,
-      source_url: `${CELLAR_REST_BASE}/${celexId}`,
+      source_url: cellarDocumentUrl(celexId),
     };
 
     return {

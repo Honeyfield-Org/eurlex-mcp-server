@@ -1,6 +1,5 @@
 import {
   SPARQL_ENDPOINT,
-  CELLAR_REST_BASE,
   CELLAR_NOTICE_ACCEPT,
   CELLAR_SUMMARY_MIME,
   EURLEX_BASE,
@@ -45,10 +44,15 @@ import type {
 } from '../types.js';
 import { sortDedupSlice, stripHtml } from '../utils.js';
 
-import { caseNumberToCelexCandidates, parseCaseNumber } from './caseNumber.js';
+import {
+  caseNumberToCelexCandidates,
+  caseNumberTitleQuery,
+  parseCaseNumber,
+} from './caseNumber.js';
 import { parseNoticeEffectDates } from './cellarNotice.js';
 import { selectEntryIntoForce } from './effectDates.js';
 import {
+  cellarDocumentUrl,
   isEliVersionDate,
   normalizeEliToCanonicalUri,
   normalizeOjRefToResourceUri,
@@ -609,7 +613,7 @@ export class CellarClient {
    */
   private async downloadDocument(celexId: string, language: string): Promise<string> {
     const httpLang = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
-    const url = `${CELLAR_REST_BASE}/${celexId}`;
+    const url = cellarDocumentUrl(celexId);
 
     return this.withRetry(async () => {
       const response = await fetch(url, {
@@ -673,7 +677,7 @@ export class CellarClient {
    * HTTP 5xx, and 202 (notice still being generated).
    */
   private async fetchNotice(celexId: string): Promise<string | null> {
-    const url = `${CELLAR_REST_BASE}/${celexId}`;
+    const url = cellarDocumentUrl(celexId);
 
     return this.withRetry(async () => {
       const response = await fetch(url, {
@@ -1204,7 +1208,7 @@ export class CellarClient {
     // matches any of them (issue #87): an OR of literal CONTAINS, no regex.
     // Skipped when candidateCelexes already resolved the case number (#97).
     if (params.query && !hasCelexCandidates) {
-      const clauses = hyphenVariants(params.query).map(
+      const clauses = hyphenVariants(caseNumberTitleQuery(params.query)).map(
         (variant) => `CONTAINS(LCASE(STR(?title)), LCASE("${escapeSparqlString(variant)}"))`,
       );
       whereLines.push(`    FILTER(${clauses.join(' || ')})`);
@@ -1221,11 +1225,19 @@ export class CellarClient {
     // before date filtering, so nothing is dropped silently (and the largest
     // known provision set, ~2200 rulings, stays well below the cap).
     if (!provision) {
+      // For the interprets relation even a simple typed date comparison drops
+      // judgments in Virtuoso (GDPR through 2023-06-30: 26–27 of 30, including
+      // a missing 62021CJ0579). Compare ISO days on the act's small result set
+      // before ORDER BY/LIMIT. Keep the indexed range for broad title scans.
+      const day = params.related_celex ? 'SUBSTR(STR(?date), 1, 10)' : '?date';
+      const datatype = params.related_celex ? '' : '^^xsd:date';
       if (params.date_from) {
-        whereLines.push(`    FILTER(?date >= "${params.date_from}"^^xsd:date)`);
+        whereLines.push(
+          `    FILTER(${day} >= "${escapeSparqlString(params.date_from)}"${datatype})`,
+        );
       }
       if (params.date_to) {
-        whereLines.push(`    FILTER(?date <= "${params.date_to}"^^xsd:date)`);
+        whereLines.push(`    FILTER(${day} <= "${escapeSparqlString(params.date_to)}"${datatype})`);
       }
     }
 

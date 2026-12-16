@@ -125,7 +125,9 @@ Follow the schema → tool → client → registration chain:
    user-supplied string interpolated into SPARQL goes through
    **`escapeSparqlString`** (and `escapeRegexMetachars` first when it lands
    inside a `REGEX(...)`). Values that become URI *path segments* (language
-   codes, country codes, CELEX) must be validated by an enum/regex, not escaped.
+   codes, country codes, CELEX) must be validated by an enum/regex. Build
+   Cellar REST URLs with `cellarDocumentUrl` so treaty IDs like `12016E/TXT`
+   remain one path segment. Keep the original CELEX in SPARQL and results.
 3. **Handler** (`src/tools/<name>.ts`): export `handleEurlexX(input)` returning a
    `ToolResult<T>`, and `registerXTool(server)`. Wrap the return in
    `toCallToolResult(...)` and route errors through `toolError(...)`.
@@ -337,7 +339,7 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
 - **Title search is substring, not tokenized full-text** — for "documents about
   X" where X may not be in the title, use `eurlex_by_eurovoc`.
 - **CELEX sectors this server touches**: `3` = secondary legislation,
-  `6` = case law, `7` = national transposition (NIM). `eurlex_consolidated`
+  `6` = case law, `7` = national transposition (NIM), `1` = treaties. `eurlex_consolidated`
   requires a sector-3 CELEX; `eurlex_case_law` a sector-6; NIMs carry sector-7.
 - **ELI is stored as the unpadded natural act number** (e.g. Data Protection
   Directive is ELI `dir/1995/46` but CELEX `31995L0046`), so ELIs are resolved by
@@ -368,9 +370,16 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   `0…-YYYYMMDD` through the same path, so `eurlex_fetch`/`eurlex_structure`
   accept it (`DOCUMENT_CELEX_REGEX`). Each version also carries a dated ELI
   (`eli/dir/2015/2366/2025-01-17`, no `/oj`), resolved by exact match only.
+- **Case-law date bounds with `related_celex`**: for the plain interprets
+  relation, compare `SUBSTR(STR(?date), 1, 10)` to the ISO day in SPARQL,
+  before LIMIT. Virtuoso's typed date comparison lost 3–4 of 30 judgments
+  through 2023-06-30 for the GDPR in ENG, DEU and FRA (2026-12-16).
+  The grouped provision query still filters client-side (#107).
 - **Case-number hyphens vary**: titles spell case numbers with U+002D or U+2011
   (`C‑131/12` Google Spain vs `C-311/18` Schrems II). `eurlex_case_law` ORs the
-  hyphen variants of a `query` (`hyphenVariants`, #87).
+  hyphen variants of a `query` (`hyphenVariants`, #87). Normalize standalone
+  citations like `Rs. C–594/2012` to `C-594/12` before title matching, including
+  the fallback for joined cases.
 - **Case-number → CELEX fast-path** (#97): when `eurlex_case_law` receives a
   standalone case number (`C-131/12`, `T-548/25`, `F-1/11`, pre-1989 `26/62`,
   optional `P`/`PPU` suffix) with no other anchor, `caseLawQuery` first queries
