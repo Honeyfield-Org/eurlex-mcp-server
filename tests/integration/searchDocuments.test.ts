@@ -7,6 +7,35 @@ import { handleEurlexStructure } from '../../src/tools/structure.js'
 describe('Cellar search and document regressions', () => {
   const client = new CellarClient()
 
+  it('matches the newest ten EuroVoc documents and their dates against ungrouped works', async () => {
+    // Sorting alone cannot detect an old work assigned another work's date.
+    // Read the original dates without MIN/MAX and deduplicate after sorting.
+    const raw = (await client.executeRawSparql(`
+      PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>
+      PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+      SELECT DISTINCT ?celex ?date WHERE {
+        ?work cdm:work_is_about_concept_eurovoc <http://eurovoc.europa.eu/3030> ;
+              cdm:resource_legal_id_celex ?celex ;
+              cdm:work_has_resource-type ?type ;
+              cdm:work_date_document ?date .
+        ?expr cdm:expression_belongs_to_work ?work ;
+              cdm:expression_uses_language <http://publications.europa.eu/resource/authority/language/ENG> ;
+              cdm:expression_title ?title .
+        FILTER NOT EXISTS { ?work cdm:do_not_index "true"^^xsd:boolean }
+      }
+      ORDER BY DESC(?date) ?celex
+      LIMIT 50
+    `)) as { results: { bindings: { celex: { value: string }; date: { value: string } }[] } }
+    const expected = new Map<string, string>()
+    for (const { celex, date } of raw.results.bindings) {
+      if (!expected.has(celex.value)) expected.set(celex.value, date.value)
+      if (expected.size === 10) break
+    }
+    expect(expected.size).toBe(10)
+    const hits = await client.eurovocQuery('http://eurovoc.europa.eu/3030', 'any', 'ENG', 10)
+    expect(hits.map(({ celex, date }) => [celex, date])).toEqual([...expected])
+  }, 100_000)
+
   it('resolves artificial intelligence and finds the AI Act with either URI scheme', async () => {
     const uri = await client.resolveEurovocLabel('artificial intelligence', 'ENG')
     expect(uri).toBe('http://eurovoc.europa.eu/3030')

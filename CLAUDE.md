@@ -425,6 +425,9 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
 - **EuroVoc** concept URIs use HTTP in the graph. Match the exact
   language-tagged preferred label first, then try request-language and
   cross-language substrings. Group by CELEX before limiting documents.
+  In that query use `MAX(STR(?dateRaw))` for ISO dates. Virtuoso's typed
+  `MAX(?dateRaw)` can assign dates across CELEX groups and change the
+  newest results (verified for concept 3030).
 - **NIM titles are member-state-language only** — stored on `cdm:work_title`
   (no per-language expression title) and returned **untranslated**; the
   `language` param on `eurlex_transposition` only sets the `eurlex_url` locale.

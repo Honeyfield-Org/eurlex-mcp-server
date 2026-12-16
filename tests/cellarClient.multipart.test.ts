@@ -40,7 +40,7 @@ it('loads non-contiguous parts once in numeric order and shares them across form
     [1, 3, 10].map((n) => part(n).replace('http:', 'https:')),
   )
   for (const [, init] of fetchMock.mock.calls.slice(1)) {
-    expect(init.redirect).toBe('error')
+    expect(init.redirect).toBe('manual')
     expect(init.headers['Accept-Language']).toBe('en')
   }
 })
@@ -60,21 +60,24 @@ it.each([
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
-it('retries the whole rendition after an empty annex, without caching partial text', async () => {
-  fetchMock
-    .mockResolvedValueOnce(choices(part(1), part(3)))
-    .mockResolvedValueOnce(new Response('First draft'))
-    .mockResolvedValueOnce(new Response('  '))
-    .mockResolvedValueOnce(choices(part(1), part(3)))
-    .mockResolvedValueOnce(new Response('Final draft'))
-    .mockResolvedValueOnce(new Response('Annex'))
-  const text = await client.fetchDocument(celex, 'ENG')
-  expect(text).toMatch(/Final draft\s+Annex/)
-  expect(text).not.toContain('First draft')
-  expect(fetchMock).toHaveBeenCalledTimes(6)
-})
+it.each([200, 202, 503])(
+  'retries the whole rendition after an empty or transient annex response (HTTP %i)',
+  async (status) => {
+    fetchMock
+      .mockResolvedValueOnce(choices(part(1), part(3)))
+      .mockResolvedValueOnce(new Response('First draft'))
+      .mockResolvedValueOnce(new Response('  ', { status }))
+      .mockResolvedValueOnce(choices(part(1), part(3)))
+      .mockResolvedValueOnce(new Response('Final draft'))
+      .mockResolvedValueOnce(new Response('Annex'))
+    const text = await client.fetchDocument(celex, 'ENG')
+    expect(text).toMatch(/Final draft\s+Annex/)
+    expect(text).not.toContain('First draft')
+    expect(fetchMock).toHaveBeenCalledTimes(6)
+  },
+)
 
-it.each([300, 404, 406])(
+it.each([300, 302, 404, 406])(
   'identifies an unavailable part (HTTP %i) without misreporting a missing work',
   async (status) => {
     fetchMock

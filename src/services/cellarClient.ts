@@ -635,7 +635,8 @@ export class CellarClient {
       }
       const parts: string[] = [];
       for (const part of urls) {
-        const item = await fetch(part, { ...options, redirect: 'error' });
+        // Inspect 3xx without following the link or retrying a redirect as a network error.
+        const item = await fetch(part, { ...options, redirect: 'manual' });
         const mime = item.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
         if (
           (item.status >= 300 && item.status < 500) ||
@@ -1728,7 +1729,9 @@ export class CellarClient {
     return [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
       'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
-      'SELECT ?celex (SAMPLE(?titleRaw) AS ?title) (MAX(?dateRaw) AS ?date) (MIN(?resTypeRaw) AS ?resType) WHERE {',
+      // Virtuoso can leak another CELEX's date into MAX(xsd:date) here (concept
+      // 3030). ISO dates sort lexically, so aggregate strings before ORDER BY/LIMIT.
+      'SELECT ?celex (SAMPLE(?titleRaw) AS ?title) (MAX(STR(?dateRaw)) AS ?date) (MIN(?resTypeRaw) AS ?resType) WHERE {',
       `  ?work cdm:work_is_about_concept_eurovoc <${uri}> .`,
       ...typePatterns,
       '  ?work cdm:resource_legal_id_celex ?celex .',

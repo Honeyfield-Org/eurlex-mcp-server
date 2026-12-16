@@ -435,6 +435,7 @@ describe('EuroVoc identifiers and multi-type works', () => {
       2,
     )
     expect(query).toContain('<http://eurovoc.europa.eu/c_123abc>')
+    expect(query).toContain('(MAX(STR(?dateRaw)) AS ?date)')
     expect(query).toContain('BIND("REG" AS ?resType')
     expect(query).not.toContain('?resTypeUri')
     expect(query).toMatch(/GROUP BY \?celex[\s\S]*LIMIT 2/)
