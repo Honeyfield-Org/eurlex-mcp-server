@@ -106,6 +106,7 @@ interface MetadataSparqlResponse {
   results: {
     bindings: {
       title?: SparqlBindingValue;
+      doNotIndex?: SparqlBindingValue;
       dateDoc?: SparqlBindingValue;
       dateForces?: SparqlBindingValue;
       dateEnd?: SparqlBindingValue;
@@ -771,6 +772,7 @@ export class CellarClient {
       // previous GROUP BY over the scalars themselves did exactly that, and
       // bindings[0] then picked an arbitrary row (issue #48).
       'SELECT (SAMPLE(?titleRaw) AS ?title) (MIN(?dateDocRaw) AS ?dateDoc)',
+      '  (SAMPLE(?doNotIndexRaw) AS ?doNotIndex)',
       '  (GROUP_CONCAT(DISTINCT STR(?dateForceRaw); separator="|||") AS ?dateForces)',
       '  (MAX(?dateEndRaw) AS ?dateEnd) (SAMPLE(?inForceRaw) AS ?inForce)',
       '  (MIN(?dateTransRaw) AS ?dateTrans) (SAMPLE(?resTypeRaw) AS ?resType)',
@@ -784,6 +786,7 @@ export class CellarClient {
       // defeats Virtuoso's (P,O,S) index lookup and caused >30s timeouts on
       // GDPR/DSA/etc.; matching the typed literal directly answers in <1s.
       `  ?work cdm:resource_legal_id_celex "${escapeSparqlString(celexId)}"^^xsd:string .`,
+      '  OPTIONAL { ?work cdm:do_not_index ?doNotIndexRaw . }',
       // National measures may have no expression in this language at all.
       '  OPTIONAL {',
       '    ?expr cdm:expression_belongs_to_work ?work .',
@@ -858,21 +861,24 @@ export class CellarClient {
       throw new Error(`No metadata found for CELEX: ${celexId}`);
     }
 
-    // A CELEX can have single-language sibling works (#104). Keep choosing
-    // a translated work when available, even after making the title optional.
+    const parseBoolean = (value: string | undefined): boolean | null => {
+      if (value === 'true' || value === '1') return true;
+      if (value === 'false' || value === '0') return false;
+      return null;
+    };
+
+    // Keep the requested translation (#104). Among equally translated siblings,
+    // prefer the indexed work: 51989PC0094 also has a sparse do_not_index copy
+    // missing the end date, legal basis and descriptors. Never discard a lone work.
+    const translated = data.results.bindings.filter((row) => row.title?.value);
+    const candidates = translated.length ? translated : data.results.bindings;
     const binding =
-      data.results.bindings.find((row) => row.title?.value) ?? data.results.bindings[0];
+      candidates.find((row) => parseBoolean(row.doNotIndex?.value) !== true) ?? candidates[0];
     const httpLang = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
 
     const splitConcat = (value: string | undefined): string[] => {
       if (!value) return [];
       return value.split('|||').filter((s) => s !== '');
-    };
-
-    const parseInForce = (value: string | undefined): boolean | null => {
-      if (value === 'true' || value === '1') return true;
-      if (value === 'false' || value === '0') return false;
-      return null;
     };
 
     // Empty/missing date strings become null (not ''); the caller can then treat
@@ -901,7 +907,7 @@ export class CellarClient {
       date_application: null,
       dates_effect: effectDates.map((date) => ({ date, type: 'unknown' as const, note: null })),
       date_end_of_validity: dateEndNormalized,
-      in_force: parseInForce(binding.inForce?.value),
+      in_force: parseBoolean(binding.inForce?.value),
       date_transposition: normalizeDate(binding.dateTrans?.value),
       resource_type: binding.resType?.value ?? '',
       authors: splitConcat(binding.authors?.value),

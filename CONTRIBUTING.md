@@ -73,6 +73,7 @@ HTTP:   MCP Client → http.ts  → server.ts → tools/*.ts → cellarClient.ts
 | `pnpm test` | Unit tests with Vitest (fetch is mocked, no network) |
 | `pnpm run test:coverage` | Unit tests with V8 coverage report |
 | `pnpm run test:integration` | Integration + eval tests against the live Cellar API |
+| `pnpm run test:audit` | Run the weekly live regression suite locally |
 | `pnpm run inspect` | Manual testing via the MCP Inspector |
 
 ## Code Conventions
@@ -108,9 +109,17 @@ pnpm run check
 - **Mocking**: mock `sharedCellarClient` from `src/services/cellarClient.js` with `vi.mock`
   (client tests in `tests/cellarClient.*.test.ts` mock `fetch` instead).
 - **Integration + eval tests**: `tests/integration/` and `tests/eval/` hit the live Cellar
-  endpoint and run only via `pnpm run test:integration`, never in CI. One file:
+  endpoint. Run the full suite with `pnpm run test:integration` or select one file with
   `pnpm run test:integration tests/integration/<file>` — do not insert `--` before the path;
   pnpm forwards it and vitest then ignores the filter and runs the whole suite.
+- **Weekly audit** runs a subset of these tests serially against Cellar. Add cross-tool
+  comparisons to [audit.test.ts](tests/integration/audit.test.ts). Prefer fixed historical
+  windows and independent checks such as raw dates or XHTML anchors. Selected lookups
+  warn after 3 seconds and searches after 10 seconds. Failed assertions, endpoint errors
+  and test timeouts fail the run. Repeated failures stop the audit early, so a failed
+  report may cover only part of the suite. Check the log in the `cellar-audit` artifact
+  if the test step timed out before writing JUnit results. Rerun the affected file to
+  distinguish an outage from a regression.
 - **Coverage floor** is enforced in `vitest.config.ts`; a PR must not lower it.
 
 Example handler test:

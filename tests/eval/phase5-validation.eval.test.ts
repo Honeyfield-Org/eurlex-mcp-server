@@ -39,7 +39,13 @@ describe('Phase 5 Eval – Validation Matrix', () => {
     const TIMEOUT = 60_000
 
     it('V1: SPARQL endpoint is reachable via POST and returns results with bindings', async () => {
-      const { results } = await client.sparqlQuery('Datenschutz-Grundverordnung', { limit: 1 })
+      // Bound the live title scan to the act’s year and match the query language.
+      const { results } = await client.sparqlQuery('Datenschutz-Grundverordnung', {
+        language: 'DEU',
+        date_from: '2016-01-01',
+        date_to: '2016-12-31',
+        limit: 1,
+      })
 
       expect(Array.isArray(results)).toBe(true)
       expect(results.length).toBeGreaterThanOrEqual(1)
@@ -54,6 +60,9 @@ describe('Phase 5 Eval – Validation Matrix', () => {
     it('V2: AI Act findable – result contains celex starting with "32024R1689"', async () => {
       const { results } = await client.sparqlQuery('künstliche Intelligenz', {
         language: 'DEU',
+        resource_type: 'REG',
+        date_from: '2024-06-13',
+        date_to: '2024-06-13',
         limit: 50,
       })
 
@@ -65,6 +74,8 @@ describe('Phase 5 Eval – Validation Matrix', () => {
     it('V3: DSGVO findable – result contains celex "32016R0679"', async () => {
       const { results } = await client.sparqlQuery('Datenschutz-Grundverordnung', {
         language: 'DEU',
+        date_from: '2016-01-01',
+        date_to: '2016-12-31',
         limit: 50,
       })
 
@@ -283,6 +294,20 @@ describe('Phase 5 Eval – Validation Matrix', () => {
   // Server Validations (V16-V18, V20, V22)
   // ===========================================================================
   describe('Server Validations (V16-V18, V20, V22)', () => {
+    const expectedTools = [
+      'eurlex_by_eurovoc',
+      'eurlex_case_law',
+      'eurlex_citations',
+      'eurlex_consolidated',
+      'eurlex_fetch',
+      'eurlex_guide',
+      'eurlex_metadata',
+      'eurlex_search',
+      'eurlex_sparql',
+      'eurlex_structure',
+      'eurlex_summary',
+      'eurlex_transposition',
+    ]
     const pairs: Array<{ client: Client; clientTransport: any; serverTransport: any }> = []
 
     afterEach(async () => {
@@ -317,7 +342,7 @@ describe('Phase 5 Eval – Validation Matrix', () => {
       const { tools } = await pair.client.listTools()
       const toolNames = tools.map((t) => t.name).sort()
 
-      expect(toolNames).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_metadata', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
+      expect(toolNames).toEqual(expectedTools)
     })
 
     it('V20: two createServer calls return different instances', async () => {
@@ -331,8 +356,8 @@ describe('Phase 5 Eval – Validation Matrix', () => {
       const { tools: tools1 } = await pair1.client.listTools()
       const { tools: tools2 } = await pair2.client.listTools()
 
-      expect(tools1.map((t) => t.name).sort()).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_metadata', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
-      expect(tools2.map((t) => t.name).sort()).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_metadata', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
+      expect(tools1.map((t) => t.name).sort()).toEqual(expectedTools)
+      expect(tools2.map((t) => t.name).sort()).toEqual(expectedTools)
     })
 
     it('V22: listPrompts returns eurlex_guide', async () => {

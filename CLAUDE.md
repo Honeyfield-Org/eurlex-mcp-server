@@ -36,6 +36,7 @@ pnpm run test:coverage   # Unit tests with V8 coverage report
 pnpm run benchmark       # Offline cache benchmark (7 samples per scenario)
 pnpm run benchmark:live  # Same scenarios against Cellar (1 sample)
 pnpm run test:integration # Live Cellar tests (network-dependent, separate config)
+pnpm run test:audit       # Weekly live subset, serial, JUnit in coverage/cellar-audit.xml
 pnpm run test:integration tests/integration/<file>  # one live file — never insert "--": vitest then runs the whole suite
 ```
 
@@ -43,8 +44,8 @@ pnpm run test:integration tests/integration/<file>  # one live file — never in
   network and run in `pnpm run check`. `vitest.config.ts` excludes
   `tests/integration/**` and `tests/eval/**`.
 - **Integration + eval tests** (`tests/integration/`, `tests/eval/`) hit the
-  **live** Cellar endpoint and are network-dependent. They run only via
-  `test:integration` (`vitest.integration.config.ts`), never in CI's `check`.
+  **live** Cellar endpoint and are network-dependent. Both `test:integration`
+  and `test:audit` use `vitest.integration.config.ts`. CI's `check` runs offline.
 - **Coverage floor** (`vitest.config.ts`): 94% statements/lines, 95% functions,
   88% branches — set ~5 points below the actual run so a PR can't silently erode
   it. `src/index.ts`, `src/http.ts`, and `src/types.ts` are excluded.
@@ -184,10 +185,15 @@ Follow the schema → tool → client → registration chain:
 
 ## CI/CD
 
-GitHub Actions on push/PR to `main`:
+GitHub Actions workflows:
 
-- **CI** (`ci.yml`): matrix Node 20 + 22 → `pnpm run check`; Node 22 also uploads
+- **CI** (`ci.yml`) on pushes and PRs to `main`: matrix Node 20 + 22 → `pnpm run check`; Node 22 also uploads
   a coverage artifact.
+- **Cellar live audit** (`cellar-audit.yml`) runs `pnpm run test:audit` on Node 22
+  Tuesdays at 05:17 UTC or via `workflow_dispatch`. Vitest stops early on repeated
+  failures (`--bail=3`). The 15-minute test step leaves time in the 20-minute job
+  to upload the log and any JUnit results for 30 days. Slow successful lookups
+  and searches emit warnings.
 - **Release** (`release.yml`): triggered by a `v*` tag.
 - **Deploy** (`deploy.yml`): called by `release.yml`, and runnable manually.
 
@@ -346,6 +352,10 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   Directive is ELI `dir/1995/46` but CELEX `31995L0046`), so ELIs are resolved by
   matching the stored literal via SPARQL — **not** by deriving the CELEX
   arithmetically.
+- **Duplicate works in metadata** can share both a CELEX and a language.
+  Prefer works with the requested translation, then those without a true
+  `cdm:do_not_index` flag. The flagged copy of `51989PC0094` lacks the end date,
+  legal basis and descriptors. Keep a flagged work if it is the only candidate.
 - **`cdm:resource_legal_date_entry-into-force` is multi-valued** — it holds the
   entry-into-force date *and* every application date (GDPR: 2016-05-24 + 2018-05-25;
   AI Act: 5 values). SPARQL cannot tell them apart; the type (`EV` / `MA`, partial via

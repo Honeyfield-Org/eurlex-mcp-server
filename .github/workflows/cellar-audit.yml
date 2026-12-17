@@ -1,0 +1,46 @@
+name: Cellar live audit
+
+on:
+  schedule:
+    - cron: '17 5 * * 2' # Tuesday at 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cellar-live-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check live Cellar data
+        # Reserve time to upload the log even if Vitest cannot finish the XML.
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p coverage
+          pnpm run test:audit 2>&1 | tee coverage/cellar-audit.log
+      - name: Save results and timings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cellar-audit
+          path: |
+            coverage/cellar-audit.xml
+            coverage/cellar-audit.log
+          if-no-files-found: warn
+          retention-days: 30
