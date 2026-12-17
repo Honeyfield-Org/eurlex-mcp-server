@@ -190,8 +190,10 @@ GitHub Actions workflows:
 - **CI** (`ci.yml`) on pushes and PRs to `main`: matrix Node 20 + 22 → `pnpm run check`; Node 22 also uploads
   a coverage artifact.
 - **Cellar live audit** (`cellar-audit.yml`) runs `pnpm run test:audit` on Node 22
-  Tuesdays at 05:17 UTC or via `workflow_dispatch`. The read-only job saves JUnit
-  results for 30 days. Slow successful lookups and searches emit warnings.
+  Tuesdays at 05:17 UTC or via `workflow_dispatch`. Vitest stops early on repeated
+  failures (`--bail=3`). The 15-minute test step leaves time in the 20-minute job
+  to upload the log and any JUnit results for 30 days. Slow successful lookups
+  and searches emit warnings.
 - **Release** (`release.yml`): triggered by a `v*` tag.
 - **Deploy** (`deploy.yml`): called by `release.yml`, and runnable manually.
 

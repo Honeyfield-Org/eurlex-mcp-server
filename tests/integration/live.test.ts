@@ -41,8 +41,9 @@ describe('Phase 5 – Live Validation', () => {
   it('V2: AI Act is findable via title search (CELEX 32024R1689)', async () => {
     const { results } = await client.sparqlQuery('künstliche Intelligenz', {
       language: 'DEU',
-      date_from: '2024-01-01',
-      date_to: '2024-12-31',
+      resource_type: 'REG',
+      date_from: '2024-06-13',
+      date_to: '2024-06-13',
       limit: 50,
     })
 

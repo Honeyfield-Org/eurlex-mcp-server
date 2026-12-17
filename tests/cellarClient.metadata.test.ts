@@ -537,6 +537,15 @@ describe('CellarClient – Metadata', () => {
     expect(mockFetch.mock.calls[0][1].body).toContain('cdm:do_not_index')
   })
 
+  it('prefers the requested translation even when only the untranslated work is indexed', async () => {
+    const bindings = [
+      { dateDoc: { value: '2023-12-21' } },
+      { title: { value: 'Translated judgment' }, doNotIndex: { value: '1' } },
+    ]
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings } }))
+    expect((await client.metadataQuery('62021CJ0667', 'ENG')).title).toBe('Translated judgment')
+  })
+
   it('retains a lone work even if Cellar marks it do_not_index', async () => {
     const bindings = [{ title: { value: 'Only work' }, doNotIndex: { value: '1' } }]
     mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings } }))

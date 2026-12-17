@@ -116,8 +116,10 @@ pnpm run check
   comparisons to [audit.test.ts](tests/integration/audit.test.ts). Prefer fixed historical
   windows and independent checks such as raw dates or XHTML anchors. Selected lookups
   warn after 3 seconds and searches after 10 seconds. Failed assertions, endpoint errors
-  and test timeouts fail the run. For a failure, check the `cellar-audit` artifact for the
-  test name and timings, then rerun the file to distinguish an outage from a regression.
+  and test timeouts fail the run. Repeated failures stop the audit early, so a failed
+  report may cover only part of the suite. Check the log in the `cellar-audit` artifact
+  if the test step timed out before writing JUnit results. Rerun the affected file to
+  distinguish an outage from a regression.
 - **Coverage floor** is enforced in `vitest.config.ts`; a PR must not lower it.
 
 Example handler test:
