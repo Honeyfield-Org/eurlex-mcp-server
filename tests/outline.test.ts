@@ -274,11 +274,13 @@ describe('parseOutline() — CJEU numbered paragraphs (case law)', () => {
 
   it('preserves definition-list paragraph markers after legacy judgment headings', () => {
     const plain = stripHtml(
-      '<h3>Judgment</h3><br><br><p></p>\n   <dt>1\n   <dd></dd>\n   </dt>First' +
+      '<h3>Judgment</h3><br><br><p></p>\n   <dt>1\n   <dd></dd>\n   </dt>First\n   paragraph' +
         '\n<p></p><b><br>Costs</b><p></p>\n   <dt>2\n   <dd></dd>\n   </dt>Last',
     )
     const { entries } = parseOutline(plain, 300, { numberedParagraphs: true })
     expect(entries.map((e) => e.label)).toEqual(['Paragraph 1', 'Paragraph 2'])
+    expect(plain.slice(entries[0].offset)).toMatch(/^1\n\nFirst paragraph\n/)
+    expect(plain.slice(entries[1].offset)).toBe('2\n\nLast')
   })
 
   it('PP1 – with { numberedParagraphs: true } detects the numbered paragraphs', () => {

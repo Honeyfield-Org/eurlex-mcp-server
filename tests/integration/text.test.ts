@@ -72,8 +72,9 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
     60_000,
   )
 
-  it('decodes legacy named and numeric references in Schmidberger', async () => {
+  it('decodes entities and joins wrapped text in Schmidberger (#123)', async () => {
     const plain = await sharedCellarClient.fetchDocument('62000CJ0112', 'ENG', 'plain')
+    expect(plain).toContain('Innsbruck Higher Regional Court')
     expect(plain).not.toMatch(/&(?:uuml|Ouml|szlig|sect|#8211|#9472);/)
     expect(plain).toContain('ü')
   }, 60_000)

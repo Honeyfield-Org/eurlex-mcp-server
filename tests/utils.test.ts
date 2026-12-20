@@ -15,6 +15,15 @@ describe('stripHtml()', () => {
     expect(stripHtml('A\r\n\r\n \r\nB\rC&#13;&#10;D')).toBe('A\n\nB\nC\nD')
   })
 
+  it('joins source wraps in running text but keeps explicit and block breaks (#123)', () => {
+    const raw = '<p>Innsbruck Higher Regional\n         Court</p>' +
+      '<p>One \r\n\t<b>two</b>\rthree<br/>four\n \n five</p>'
+    const plain = 'Innsbruck Higher Regional Court\nOne two three\nfour five'
+    expect(processContent(raw, 'plain', 1000).content).toBe(plain)
+    expect(processContent(raw, 'xhtml', 1000).content).toBe(raw)
+    expect(stripHtml(plain)).toBe(plain)
+  })
+
   it('separates adjacent blocks in legacy HTML while keeping inline text together', () => {
     const raw = '<DIV><h2>Title</h2> <p class="a">Sch<b>mid</b>berger<br/>line</p></DIV><p>End</p>'
     expect(stripHtml(raw)).toBe('Title\nSchmidberger\nline\nEnd')
