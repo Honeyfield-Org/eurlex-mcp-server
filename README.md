@@ -219,7 +219,7 @@ Retrieve the full text of a document, identified by **exactly one** of `celex_id
 | `eli` | string | no\* | -- | European Legislation Identifier, short (`reg/2016/679`) or full (`http://data.europa.eu/eli/reg/2016/679/oj`); resolved to a CELEX via Cellar. A dated ELI (`http://data.europa.eu/eli/dir/2015/2366/2025-01-17`) names a consolidated version and resolves only on an exact consolidation date |
 | `oj_ref` | string | no\* | -- | Post-2023 Official Journal reference, e.g. `"OJ:L_202401689"` (AI Act); resolved to a CELEX via Cellar |
 | `language` | string | no | `"ENG"` | Language: any of the 24 official EU languages (Cellar 3-letter code, e.g. `DEU`, `ENG`, `FRA`, `POL`, `SPA`) |
-| `format` | string | no | `"xhtml"` | Output format: `xhtml` (original markup) or `plain` (tags stripped, whitespace collapsed, entities decoded) |
+| `format` | string | no | `"xhtml"` | Output format: `xhtml` (original markup) or `plain` (tags stripped, entities decoded, wrapped lines joined within paragraphs, explicit breaks and block boundaries preserved) |
 | `max_chars` | number | no | `20000` | Max characters returned per call (1000-50000) |
 | `offset` | number | no | `0` | Character offset into the processed document, for pagination |
 

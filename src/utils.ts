@@ -21,20 +21,25 @@ const TAG_STRIPPERS: RegExp[] = [
  * js/incomplete-multi-character-sanitization).
  */
 function stripTags(html: string): string {
-  // Reserve CR for a soft block break. Keep existing line breaks intact:
-  // two LFs around a bare number distinguish judgment paragraphs from lists.
-  let text = html.replace(/\r\n?/g, '\n');
+  // Reserve CR for block boundaries so source newlines remain distinguishable.
+  const source = html.replace(/\r\n?/g, '\n');
+  let text = source;
   for (;;) {
     const before = text;
     for (const re of TAG_STRIPPERS) text = text.replace(re, '');
     text = text.replace(/<[^>]*>/g, (tag) => {
-      // Preserve explicit breaks and the start of definition-list terms.
-      // Legacy judgments put their paragraph numbers in <dt> (62000CJ0112).
-      if (/^<(?:br|dt)(?=[\s/>])/i.test(tag)) return '\n';
+      // Protect explicit breaks and legacy paragraph numbers (<dt>) from
+      // folding. The block cleanup below drops the CR but keeps the LF.
+      if (/^<(?:br|dt)(?=[\s/>])/i.test(tag)) return '\r\n';
       return BLOCK_TAG.test(tag) ? '\r' : '';
     });
     if (text === before) break;
   }
+  // Fold source wraps only between text on both sides, after inline tags
+  // are gone. Keep unmarked plain text and the blank lines around judgment
+  // numbers at block boundaries intact (#123).
+  if (text !== source) text = text.replace(/(\S)[ \t]*\n[ \t\n]*(?=\S)/g, '$1 ');
+
   // Adjacent blocks need just one break, and none at an existing line edge.
   // Multiline anchors also treat CR as a line edge, so collapse adjacent CRs first.
   return text
