@@ -30,6 +30,7 @@ import type {
   SparqlQueryParams,
   SearchResult,
   MetadataResult,
+  JudgmentDetails,
   EffectDate,
   CitationsResult,
   CitationEntry,
@@ -360,6 +361,7 @@ export class CellarClient {
   private readonly consolidatedCelexCache: TtlCache<string[]>;
   private readonly now: () => number;
   private readonly metadataCache: TtlCache<MetadataResult>;
+  private readonly judgmentCache: TtlCache<JudgmentDetails>;
   private readonly effectDatesCache: TtlCache<EffectDate[] | null>;
 
   constructor(options: CellarClientOptions = {}) {
@@ -392,6 +394,7 @@ export class CellarClient {
       now,
     );
     this.metadataCache = new TtlCache(METADATA_CACHE_MAX_ENTRIES, METADATA_CACHE_TTL_MS, now);
+    this.judgmentCache = new TtlCache(METADATA_CACHE_MAX_ENTRIES, METADATA_CACHE_TTL_MS, now);
     this.effectDatesCache = new TtlCache(METADATA_CACHE_MAX_ENTRIES, METADATA_CACHE_TTL_MS, now);
   }
 
@@ -918,6 +921,77 @@ export class CellarClient {
     };
 
     return result;
+  }
+
+  /** Keep multi-valued judgment fields out of the main metadata joins (#128). */
+  async judgmentQuery(celexId: string, includeReferences: boolean): Promise<JudgmentDetails> {
+    const key = `${celexId}|${includeReferences}`;
+    const details = await this.judgmentCache.getOrLoad(key, async () => {
+      const paths = {
+        procedure_languages: 'cdm:case-law_uses_procedure_language',
+        advocates_general: 'cdm:case-law_delivered_by_advocate-general/cdm:agent_name',
+        opinion_celex_ids:
+          'cdm:case-law_has_conclusions_opinion_advocate-general/cdm:resource_legal_id_celex',
+        judges_rapporteur: 'cdm:case-law_delivered_by_judge/cdm:agent_name',
+        court_formations: 'cdm:case-law_delivered_by_court-formation',
+        ...(includeReferences && {
+          national_decisions: 'cdm:case-law_national-judgement',
+          literature: 'cdm:case-law_article_journal_related',
+        }),
+      };
+      // One CELEX bounds the lookup. A row LIMIT here would undercount the literature.
+      const sparql = [
+        'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+        'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
+        'SELECT DISTINCT ?field ?value WHERE {',
+        `  ?work cdm:resource_legal_id_celex "${escapeSparqlString(celexId)}"^^xsd:string .`,
+        Object.entries(paths)
+          .map(([field, path]) => `  { ?work ${path} ?value . BIND("${field}" AS ?field) }`)
+          .join('\n  UNION\n'),
+        '} ORDER BY ?field ?value',
+      ].join('\n');
+      interface Row {
+        field: SparqlBindingValue;
+        value: SparqlBindingValue;
+      }
+      const { results } = await this.executeSparql<{ results: { bindings: Row[] } }>(
+        sparql,
+        'lookup',
+      );
+      const values = (field: keyof typeof paths): string[] => {
+        const found = results.bindings
+          .filter((row) => row.field.value === field)
+          .map(({ value: { type, value } }) =>
+            type === 'uri' ? value.slice(value.lastIndexOf('/') + 1) : value.trim(),
+          );
+        return [...new Set(found.filter(Boolean))];
+      };
+      const result: JudgmentDetails = {
+        procedure_languages: values('procedure_languages'),
+        advocates_general: values('advocates_general'),
+        opinion_celex_ids: values('opinion_celex_ids'),
+        judges_rapporteur: values('judges_rapporteur'),
+        court_formations: values('court_formations'),
+      };
+      if (includeReferences) {
+        // Preserve the original *A9*, *P1*, … markers and accompanying notes.
+        const paragraphs = values('national_decisions').flatMap((xml) =>
+          stripHtml(xml)
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean),
+        );
+        result.national_decisions = [...new Set(paragraphs)];
+        const literature = values('literature').sort((a, b) =>
+          a.localeCompare(b, 'en', { numeric: true }),
+        );
+        result.literature = literature.slice(0, 20);
+        result.literature_total = literature.length;
+        result.literature_truncated = literature.length > result.literature.length;
+      }
+      return result;
+    });
+    return structuredClone(details);
   }
 
   /**

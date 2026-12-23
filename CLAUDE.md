@@ -162,7 +162,8 @@ Follow the schema → tool → client → registration chain:
   timeout surfaces as an error suggesting the user narrow the query.
 - **TTL caches** (`TtlCache`, expiry checked on read, no timers): EuroVoc labels
   (24h / 500), consolidated-CELEX lookups (6h / 500), metadata (6h / 200),
-  notice effect dates (6h / 200), canonical ELI and OJ mappings (24h / 500
+  judgment details by CELEX and reference mode (6h / 200), notice effect dates
+  (6h / 200), canonical ELI and OJ mappings (24h / 500
   combined), and documents (10 min / 20 / 32 MiB estimated string payload).
   Each document key includes the full CELEX and language. Derive plain text
   lazily on the same entry so outline offsets match the text sliced by
@@ -290,7 +291,7 @@ a Cellar 3-letter code (default `ENG`, or `EURLEX_DEFAULT_LANGUAGE` if set — s
 |------|---------|
 | `eurlex_search` | Title-**substring** search (not full-text) over acts and, via `resource_type`, case law |
 | `eurlex_fetch` | Full text of an act (by CELEX / ELI / OJ ref), paginated |
-| `eurlex_metadata` | Structured metadata (dates, in-force, authors, legal basis, EuroVoc, directory codes) |
+| `eurlex_metadata` | Structured metadata for acts and judgments, with optional national decisions and literature |
 | `eurlex_citations` | Citation graph — cites / cited_by / both |
 | `eurlex_by_eurovoc` | Thematic search by EuroVoc concept (label or URI) |
 | `eurlex_consolidated` | Consolidated text that applies today or on a `date` (sector-3 acts) |

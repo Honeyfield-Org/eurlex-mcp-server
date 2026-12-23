@@ -14,6 +14,8 @@ Fetches the full text of a legal act. Identify it by celex_id, eli (short form "
 ### eurlex_metadata — Metadata lookup
 Returns dates (document, entry into force, application, end of validity, transposition), in-force status, authors, legal basis (CELEX IDs of the acts it is based on), EuroVoc descriptors, and directory codes. date_entry_into_force ≠ date_application (GDPR: in force 2016-05-24, applies from 2018-05-25); dates_effect lists every effect date with its type, including partial-application dates for staggered acts such as the AI Act. If the requested translation is missing, the title is empty and work metadata remains available. Identify the act by celex_id, eli, or oj_ref (exactly one) — same identifier inputs as eurlex_fetch.
 
+For judgments, case_details lists procedure languages, Advocates General, opinion CELEX IDs, judges-rapporteur and court formations. Pass an opinion CELEX to eurlex_fetch. Set include_case_references=true for national decisions and up to 20 literature entries with the total recorded by Cellar. Coverage is incomplete.
+
 ### eurlex_citations — Citations & relationships
 Finds citations, legal basis, and amendments for a legal act. Directions: cites (referenced by this act), cited_by (acts referencing this one), both (a balanced split of both directions, with a counts field reporting how many of each side were found).
 
@@ -100,6 +102,7 @@ Relationships (work → work):
   \`cdm:resource_legal_amends_resource_legal\`, \`cdm:resource_legal_repeals_resource_legal\`
 
 Case law (sector 6):
+- Judgment details via eurlex_metadata: \`cdm:case-law_uses_procedure_language\` gives the language of the case. Follow \`cdm:case-law_has_conclusions_opinion_advocate-general/cdm:resource_legal_id_celex\` for the opinion. Use \`cdm:case-law_article_journal_related\` for literature beyond the first 20 entries.
 - \`cdm:case-law_ecli\` → ECLI (uppercase); \`cdm:case-law_interpretes_resource_legal\` → the act interpreted
 - Provision tags are \`owl:Axiom\` annotations on a relation (\`owl:annotatedSource\` ruling, \`owl:annotatedProperty\`, \`owl:annotatedTarget\` act): \`annot:reference_to_modified_location\` on the interprets relation, \`annot:fragment_cited_target\` (+ \`annot:fragment_citing_source\`, the citing paragraphs "N 1 26 34 - 36") on \`cdm:work_cites_work\`. Codes: A17P1LB = Art. 17(1)(b), A04PT7 = Art. 4(7), C39 = recital 39 (\`annot:\` = <http://publications.europa.eu/ontology/annotation#>). Anchor on the act's CELEX first; never REGEX over all literals
 

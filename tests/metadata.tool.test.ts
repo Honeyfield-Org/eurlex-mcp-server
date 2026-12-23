@@ -3,10 +3,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // ---------------------------------------------------------------------------
 // Mock CellarClient — must be before importing the tool handler
 // ---------------------------------------------------------------------------
-const { mockMetadataQuery, mockResolveCelexId, mockEffectDatesQuery } = vi.hoisted(() => ({
+const { mockMetadataQuery, mockResolveCelexId, mockEffectDatesQuery, mockJudgmentQuery } = vi.hoisted(() => ({
   mockMetadataQuery: vi.fn(),
   mockResolveCelexId: vi.fn(),
   mockEffectDatesQuery: vi.fn(),
+  mockJudgmentQuery: vi.fn(),
 }))
 
 vi.mock('../src/services/cellarClient.js', () => ({
@@ -15,16 +16,18 @@ vi.mock('../src/services/cellarClient.js', () => ({
     metadataQuery: mockMetadataQuery,
     resolveCelexId: mockResolveCelexId,
     effectDatesQuery: mockEffectDatesQuery,
+    judgmentQuery: mockJudgmentQuery,
   },
 }))
 
+import { metadataOutputSchema } from '../src/schemas/metadataSchema.js'
 import { handleEurlexMetadata } from '../src/tools/metadata.js'
 
 // ---------------------------------------------------------------------------
 // Reset mocks between tests
 // ---------------------------------------------------------------------------
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
   // Mirror the real resolveCelexId: celex_id passes through, eli/oj_ref would hit
   // SPARQL — individual tests override for the eli/oj_ref paths.
   mockResolveCelexId.mockImplementation(
@@ -181,6 +184,56 @@ describe('handleEurlexMetadata()', () => {
     expect(result.isError).toBe(true)
     expect(result.content[0].text).toMatch(/exactly one identifier/i)
     expect(mockMetadataQuery).not.toHaveBeenCalled()
+  })
+})
+
+describe('judgment metadata (#128)', () => {
+  const judgment = { ...mockResult, celex_id: '62000CJ0112', resource_type: 'JUDG' }
+  const details = {
+    procedure_languages: ['DEU'], advocates_general: ['Jacobs'], opinion_celex_ids: ['62000CC0112'],
+    judges_rapporteur: ['Schintgen'], court_formations: ['FULL_COURT_C'],
+  }
+
+  it('distinguishes the language of the case from the requested translation', async () => {
+    mockMetadataQuery.mockResolvedValueOnce(judgment)
+    mockJudgmentQuery.mockResolvedValueOnce(details)
+    const result = await handleEurlexMetadata({ celex_id: judgment.celex_id, language: 'ENG' })
+    expect(mockJudgmentQuery).toHaveBeenCalledWith(judgment.celex_id, false)
+    expect(metadataOutputSchema.parse(result.structuredContent).case_details).toEqual(details)
+    expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent)
+  })
+
+  it('uses the resolved judgment CELEX and includes references on request', async () => {
+    const references = {
+      ...details, national_decisions: ['*A9* Innsbruck'], literature: ['1. Article'],
+      literature_total: 1, literature_truncated: false,
+    }
+    mockResolveCelexId.mockResolvedValueOnce('62024TJ0001(01)')
+    mockMetadataQuery.mockResolvedValueOnce({ ...judgment, celex_id: '62024TJ0001(01)' })
+    mockJudgmentQuery.mockResolvedValueOnce(references)
+    const result = await handleEurlexMetadata({
+      oj_ref: 'OJ:C_202601234', language: 'FRA', include_case_references: true,
+    })
+    expect(mockJudgmentQuery).toHaveBeenCalledWith('62024TJ0001(01)', true)
+    expect(metadataOutputSchema.parse(result.structuredContent).case_details).toEqual(references)
+  })
+
+  it.each(['32024R1689', '62000CC0112'])('keeps %s unchanged without an extra lookup', async celex_id => {
+    const base = { ...mockResult, celex_id }
+    mockMetadataQuery.mockResolvedValueOnce(base)
+    const result = await handleEurlexMetadata({ celex_id, language: 'DEU' })
+    expect(result.structuredContent).toEqual(base)
+    expect(mockJudgmentQuery).not.toHaveBeenCalled()
+  })
+
+  it('preserves base metadata and signals unavailable case details on failure', async () => {
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockMetadataQuery.mockResolvedValueOnce(judgment)
+    mockJudgmentQuery.mockRejectedValueOnce(new Error('SPARQL endpoint error: 503'))
+    const result = await handleEurlexMetadata({ celex_id: judgment.celex_id, language: 'DEU' })
+    expect(metadataOutputSchema.parse(result.structuredContent)).toEqual({ ...judgment, case_details: null })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(judgment.celex_id))
+    warn.mockRestore()
   })
 })
 

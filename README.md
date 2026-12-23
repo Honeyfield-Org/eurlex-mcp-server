@@ -181,7 +181,7 @@ The server exposes **12 read-only tools**. Every tool returns a text block and a
 |------|---------|
 | `eurlex_search` | Title-substring search over legislation |
 | `eurlex_fetch` | Full text of an act (by CELEX / ELI / OJ reference) |
-| `eurlex_metadata` | Structured metadata for an act |
+| `eurlex_metadata` | Structured metadata for an act or judgment |
 | `eurlex_citations` | Citation graph (cites / cited-by / amends / …) |
 | `eurlex_by_eurovoc` | Thematic search by EuroVoc concept |
 | `eurlex_consolidated` | Consolidated text that applies today, or on a given date |
@@ -239,6 +239,7 @@ Retrieve structured metadata for a document: dates (document, entry into force, 
 | `eli` | string | no\* | -- | European Legislation Identifier, short or full form; resolved to a CELEX via Cellar |
 | `oj_ref` | string | no\* | -- | Post-2023 Official Journal reference, e.g. `"OJ:L_202401689"`; resolved to a CELEX via Cellar |
 | `language` | string | no | `"ENG"` | Language for titles and EuroVoc labels: any of the 24 official EU languages (Cellar 3-letter code, e.g. `DEU`, `ENG`, `FRA`, `POL`, `SPA`) |
+| `include_case_references` | boolean | no | `false` | Include national decisions and literature for judgments |
 
 \* Provide exactly one of `celex_id`, `eli`, or `oj_ref`.
 
@@ -248,6 +249,10 @@ Notes on the response:
 - Date fields (`date_document`, `date_entry_into_force`, `date_end_of_validity`, `date_transposition`, `date_application`) are `null` when absent -- including Cellar's `9999-12-31` sentinel for acts with no defined end of validity, which is normalized to `null`. When Cellar holds several values, `date_document` and `date_transposition` report the earliest and `date_end_of_validity` the latest.
 - `date_entry_into_force` and `date_application` are distinct: the GDPR entered into force on `2016-05-24` but applies from `2018-05-25`. Cellar stores every such "date of effect" under one property; `dates_effect` lists all of them ascending with a `type` (`entry_into_force`, `application`, `partial_application`) and the article note (e.g. `"Partial application See Art 113(a)"`). The types come from Cellar's work notice; if that request fails, or the notice states no type for a date, the entry carries `type: "unknown"`, and `date_entry_into_force` is the earliest date not before `date_document`.
 - `directory_codes` are human-readable (`"{code-tail}: {label}"`, where `code-tail` is the fragment after the last `/` of the directory-code URI), not raw URIs.
+
+For judgments (`CJ`, `TJ`, `FJ`), `case_details` lists `procedure_languages`, `advocates_general`, `opinion_celex_ids`, `judges_rapporteur` and `court_formations`. For example, asking for `62000CJ0112` in English returns the English title and `procedure_languages: ["DEU"]`. Pass an opinion CELEX to `eurlex_fetch` for the text. If the additional lookup fails, `case_details` is `null` and the base metadata stays available.
+
+Set `include_case_references: true` to add `national_decisions` (plain text with Cellar markers and notes), the first 20 numbered `literature` entries, `literature_total` and `literature_truncated`. Empty lists mean Cellar has no record. Other decisions and publications may exist.
 
 ### eurlex_citations
 
