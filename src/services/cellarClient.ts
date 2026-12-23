@@ -34,6 +34,7 @@ import type {
   EffectDate,
   CitationsResult,
   CitationEntry,
+  PreparatoryResult,
   CaseLawQueryParams,
   CaseLawEntry,
   CaseLawResult,
@@ -992,6 +993,66 @@ export class CellarClient {
       return result;
     });
     return structuredClone(details);
+  }
+
+  /** Follow the proposal and dossier links, excluding ordinary citations (#127). */
+  async preparatoryQuery({
+    celex_id,
+    language,
+    limit,
+  }: {
+    celex_id: string;
+    language: string;
+    limit: number;
+  }): Promise<PreparatoryResult> {
+    // Assessments can link to the proposal (AI Act) or from it (GDPR).
+    // The dossier can also contain the adopted act itself. Keep sector 5 only.
+    const sparql = [
+      'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+      'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
+      'SELECT ?celex (MIN(STR(?typeRaw)) AS ?type) (MAX(STR(?dateRaw)) AS ?date) WHERE {',
+      `  ?act cdm:resource_legal_id_celex "${escapeSparqlString(celex_id)}"^^xsd:string .`,
+      '  { ?act cdm:resource_legal_adopts_resource_legal ?doc }',
+      '  UNION { ?act cdm:work_part_of_dossier ?dossier . ?doc cdm:work_part_of_dossier ?dossier }',
+      '  UNION {',
+      '    VALUES ?rel {',
+      '      cdm:work_related_to_work cdm:resource_legal_influences_resource_legal',
+      '      cdm:resource_legal_amends_resource_legal',
+      '      cdm:resource_legal_contains_ep_opinion_on_resource_legal',
+      '      cdm:resource_legal_contains_eesc_opinion_on_resource_legal',
+      '      cdm:resource_legal_contains_cor_opinion_on_resource_legal',
+      '    }',
+      '    ?act cdm:resource_legal_adopts_resource_legal ?proposal . ?doc ?rel ?proposal',
+      '  }',
+      '  UNION {',
+      '    ?act cdm:resource_legal_adopts_resource_legal ?proposal .',
+      '    ?proposal cdm:work_related_to_work ?doc',
+      '  }',
+      '  ?doc cdm:resource_legal_id_celex ?celex .',
+      '  FILTER(STRSTARTS(STR(?celex), "5"))',
+      '  OPTIONAL { ?doc cdm:work_has_resource-type ?typeRaw }',
+      '  OPTIONAL { ?doc cdm:work_date_document ?dateRaw }',
+      '}',
+      'GROUP BY ?celex',
+      'ORDER BY ?date ?celex',
+      `LIMIT ${limit + 1}`,
+    ].join('\n');
+    interface Row {
+      celex: SparqlBindingValue;
+      type?: SparqlBindingValue;
+      date?: SparqlBindingValue;
+    }
+    const {
+      results: { bindings },
+    } = await this.executeSparql<{ results: { bindings: Row[] } }>(sparql, 'lookup');
+    const locale = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
+    const results = bindings.slice(0, limit).map(({ celex, type, date }) => ({
+      celex: celex.value,
+      type: type?.value.split('/').pop() ?? '',
+      date: date?.value ?? '',
+      eurlex_url: `${EURLEX_BASE}/${locale}/TXT/?uri=CELEX:${celex.value}`,
+    }));
+    return { celex_id, results, returned: results.length, truncated: bindings.length > limit };
   }
 
   /**

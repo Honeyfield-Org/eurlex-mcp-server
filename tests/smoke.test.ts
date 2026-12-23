@@ -47,16 +47,16 @@ describe('Phase 5 – Smoke Tests', () => {
     expect(Array.isArray(tools)).toBe(true)
   })
 
-  // V18 + V-NEW-7: server exposes exactly 12 tools (count + names)
-  it('V18 – server exposes exactly 12 tools with correct names', async () => {
+  // V18 + V-NEW-7: server exposes exactly 13 tools (count + names)
+  it('V18 – server exposes exactly 13 tools with correct names', async () => {
     const pair = await createTestPair()
     pairs.push(pair)
 
     const { tools } = await pair.client.listTools()
-    expect(tools).toHaveLength(12)
+    expect(tools).toHaveLength(13)
 
     const toolNames = tools.map((t) => t.name).sort()
-    expect(toolNames).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_guide', 'eurlex_metadata', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
+    expect(toolNames).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_guide', 'eurlex_metadata', 'eurlex_preparatory', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
   })
 
   // Structured output: every tool advertises an outputSchema in tools/list, so
@@ -66,7 +66,7 @@ describe('Phase 5 – Smoke Tests', () => {
     pairs.push(pair)
 
     const { tools } = await pair.client.listTools()
-    expect(tools).toHaveLength(12)
+    expect(tools).toHaveLength(13)
     for (const tool of tools) {
       expect(tool.outputSchema, `${tool.name} has an outputSchema`).toBeDefined()
       expect((tool.outputSchema as { type?: string }).type).toBe('object')
@@ -83,8 +83,8 @@ describe('Phase 5 – Smoke Tests', () => {
     const { tools: tools1 } = await pair1.client.listTools()
     const { tools: tools2 } = await pair2.client.listTools()
 
-    expect(tools1.map((t) => t.name).sort()).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_guide', 'eurlex_metadata', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
-    expect(tools2.map((t) => t.name).sort()).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_guide', 'eurlex_metadata', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
+    expect(tools1.map((t) => t.name).sort()).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_guide', 'eurlex_metadata', 'eurlex_preparatory', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
+    expect(tools2.map((t) => t.name).sort()).toEqual(['eurlex_by_eurovoc', 'eurlex_case_law', 'eurlex_citations', 'eurlex_consolidated', 'eurlex_fetch', 'eurlex_guide', 'eurlex_metadata', 'eurlex_preparatory', 'eurlex_search', 'eurlex_sparql', 'eurlex_structure', 'eurlex_summary', 'eurlex_transposition'])
 
     // They should be distinct object instances
     expect(pair1.server).not.toBe(pair2.server)

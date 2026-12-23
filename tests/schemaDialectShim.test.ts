@@ -166,7 +166,7 @@ describe('withStrippedSchemaDialect', () => {
 
     const { tools } = await client.listTools()
 
-    expect(tools).toHaveLength(12)
+    expect(tools).toHaveLength(13)
     for (const tool of tools) {
       const inputSchema = tool.inputSchema as Record<string, unknown> | undefined
       const outputSchema = tool.outputSchema as Record<string, unknown> | undefined

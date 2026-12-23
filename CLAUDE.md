@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 MCP server for EU law via the EUR-Lex **Cellar** API (SPARQL + REST). Exposes
-**12 read-only tools**, one guide prompt and short server `instructions` over two transports: **stdio** and
+**13 read-only tools**, one guide prompt and short server `instructions` over two transports: **stdio** and
 **Streamable HTTP**. No API key — Cellar is a public endpoint.
 
 ## Quick Start
@@ -72,7 +72,7 @@ follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`,
 src/
 ├── index.ts              # Entry point (stdio transport)
 ├── http.ts               # Entry point (Streamable HTTP, Express, per-session)
-├── server.ts             # createServer(): server instructions + registers 12 tools + the guide prompt
+├── server.ts             # createServer(): server instructions + registers 13 tools + the guide prompt
 ├── instructions.ts       # SERVER_INSTRUCTIONS sent on initialize (< 2048 chars, Claude Code truncates)
 ├── version.ts            # Shared VERSION constant (from package.json)
 ├── constants.ts          # Endpoints, timeouts, cache TTLs, CELEX_REGEX / DOCUMENT_CELEX_REGEX, RESOURCE_TYPES, SPARQL limits
@@ -146,7 +146,7 @@ Follow the schema → tool → client → registration chain:
    (`src/instructions.ts`, routing only, keep under 2048 chars) and `README.md` —
    they are kept in sync by hand. `tests/instructions.test.ts` fails if a
    registered tool is missing from the instructions. Adding or removing a tool
-   also changes the tool count in `tests/smoke.test.ts` and the "12 tools"
+   also changes the tool count in `tests/smoke.test.ts` and the "13 tools"
    mentions in this file.
 
 ### CellarClient internals
@@ -280,7 +280,7 @@ so a reverse proxy in front must forward `Host` **unchanged** (e.g. nginx
 `proxy_set_header Host $host;`), including the port if non-default — otherwise
 every request is rejected.
 
-## MCP Tools (12)
+## MCP Tools (13)
 
 All read-only. Language-aware tools accept any of the 24 official EU languages as
 a Cellar 3-letter code (default `ENG`, or `EURLEX_DEFAULT_LANGUAGE` if set — see
@@ -293,6 +293,7 @@ a Cellar 3-letter code (default `ENG`, or `EURLEX_DEFAULT_LANGUAGE` if set — s
 | `eurlex_fetch` | Full text of an act (by CELEX / ELI / OJ ref), paginated |
 | `eurlex_metadata` | Structured metadata for acts and judgments, with optional national decisions and literature |
 | `eurlex_citations` | Citation graph — cites / cited_by / both |
+| `eurlex_preparatory` | Sector-5 preparatory documents for an adopted act, ordered by date and CELEX |
 | `eurlex_by_eurovoc` | Thematic search by EuroVoc concept (label or URI) |
 | `eurlex_consolidated` | Consolidated text that applies today or on a `date` (sector-3 acts) |
 | `eurlex_case_law` | CJEU judgments / orders / AG opinions (sector 6) |
@@ -347,7 +348,7 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
 - **Title search is substring, not tokenized full-text** — for "documents about
   X" where X may not be in the title, use `eurlex_by_eurovoc`.
 - **CELEX sectors this server touches**: `3` = secondary legislation,
-  `6` = case law, `7` = national transposition (NIM), `1` = treaties. `eurlex_consolidated`
+  `5` = preparatory documents, `6` = case law, `7` = national transposition (NIM), `1` = treaties. `eurlex_consolidated`
   requires a sector-3 CELEX; `eurlex_case_law` a sector-6; NIMs carry sector-7.
 - **ELI is stored as the unpadded natural act number** (e.g. Data Protection
   Directive is ELI `dir/1995/46` but CELEX `31995L0046`), so ELIs are resolved by

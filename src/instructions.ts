@@ -20,7 +20,7 @@ Which tool:
 3. Text in force today, with all amendments merged: eurlex_consolidated; with date (YYYY-MM-DD) the version that applied on that day. Pass its consolidated_celex to eurlex_structure/eurlex_fetch: offsets of the original act do not fit consolidated text.
 4. One article of a long act, or paragraph N of a judgment or AG opinion: eurlex_structure for its offset, then eurlex_fetch(format:"plain", offset) in the same language.
 5. Court rulings: prefer eurlex_case_law (case number, ECLI, CELEX, party name, or related_celex of the act). Rulings on one article: add provision, e.g. related_celex 32016R0679 + provision "17(1)".
-6. Citations, legal basis, amendments: eurlex_citations. National transposition of a directive: eurlex_transposition. Plain-language overview: eurlex_summary.
+6. Citations, legal basis, amendments: eurlex_citations. Proposals, impact assessments and legislative history: eurlex_preparatory. National measures: eurlex_transposition. Overview: eurlex_summary.
 7. Anything else: eurlex_sparql. Call eurlex_guide first for the CDM property cheat sheet.
 
 CELEX numbers:

@@ -302,6 +302,7 @@ describe('Phase 5 Eval – Validation Matrix', () => {
       'eurlex_fetch',
       'eurlex_guide',
       'eurlex_metadata',
+      'eurlex_preparatory',
       'eurlex_search',
       'eurlex_sparql',
       'eurlex_structure',

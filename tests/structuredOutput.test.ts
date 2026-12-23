@@ -14,6 +14,8 @@ const mock = vi.hoisted(() => ({
   resolveCelexId: vi.fn(),
   fetchDocument: vi.fn(),
   metadataQuery: vi.fn(),
+  judgmentQuery: vi.fn(),
+  preparatoryQuery: vi.fn(),
   effectDatesQuery: vi.fn(),
   citationsQuery: vi.fn(),
   resolveEurovocLabel: vi.fn(),
@@ -36,6 +38,7 @@ import { searchOutputSchema } from '../src/schemas/searchSchema.js'
 import { eurovocOutputSchema } from '../src/schemas/eurovocSchema.js'
 import { fetchOutputSchema } from '../src/schemas/fetchSchema.js'
 import { metadataOutputSchema } from '../src/schemas/metadataSchema.js'
+import { preparatoryOutputSchema } from '../src/schemas/preparatorySchema.js'
 import { citationsOutputSchema } from '../src/schemas/citationsSchema.js'
 import { consolidatedOutputSchema } from '../src/schemas/consolidatedSchema.js'
 import { caseLawOutputSchema } from '../src/schemas/caseLawSchema.js'
@@ -142,6 +145,7 @@ const TOOL_NAMES = [
   'eurlex_fetch',
   'eurlex_metadata',
   'eurlex_citations',
+  'eurlex_preparatory',
   'eurlex_by_eurovoc',
   'eurlex_consolidated',
   'eurlex_case_law',
@@ -190,7 +194,7 @@ afterEach(async () => {
 })
 
 // ===========================================================================
-// outputSchema exposure — tools/list must advertise an outputSchema for all 12
+// outputSchema exposure — tools/list must advertise an outputSchema for every tool
 // ===========================================================================
 describe('outputSchema exposure (tools/list)', () => {
   it('every tool advertises an outputSchema object', async () => {
@@ -279,6 +283,36 @@ describe('structuredContent conformance', () => {
     const out = metadataOutputSchema.parse(res.structuredContent)
     expect(out.in_force).toBeNull()
     expect(out.date_document).toBeNull()
+  })
+
+  it('eurlex_metadata returns judgment references over MCP', async () => {
+    const celex_id = '62000CJ0112'
+    const details = {
+      procedure_languages: ['DEU'], advocates_general: ['Jacobs'], opinion_celex_ids: ['62000CC0112'],
+      judges_rapporteur: ['Schintgen'], court_formations: ['FULL_COURT_C'],
+      national_decisions: ['*A9* Innsbruck'], literature: [], literature_total: 0, literature_truncated: false,
+    }
+    mock.metadataQuery.mockResolvedValueOnce({ ...metadataFull, celex_id, resource_type: 'JUDG' })
+    mock.judgmentQuery.mockResolvedValueOnce(details)
+    const { client } = await connectedClient()
+    const res = await client.callTool({
+      name: 'eurlex_metadata', arguments: { celex_id, include_case_references: true },
+    })
+    expect(metadataOutputSchema.parse(res.structuredContent).case_details).toEqual(details)
+    expect(mock.judgmentQuery).toHaveBeenCalledWith(celex_id, true)
+  })
+
+  it.each([true, false])('eurlex_preparatory validates results over MCP (empty=%s)', async (empty) => {
+    const celex_id = '32016R0679'
+    const results = empty ? [] : [{
+      celex: '52012PC0011', date: '2012-01-25', type: 'PROP_REG',
+      eurlex_url: 'https://eur-lex.europa.eu/legal-content/en/TXT/?uri=CELEX:52012PC0011',
+    }]
+    const output = { celex_id, results, returned: results.length, truncated: false }
+    mock.preparatoryQuery.mockResolvedValueOnce(output)
+    const { client } = await connectedClient()
+    const res = await client.callTool({ name: 'eurlex_preparatory', arguments: { celex_id } })
+    expect(preparatoryOutputSchema.parse(res.structuredContent)).toEqual(output)
   })
 
   it('eurlex_citations — happy: entries + counts', async () => {

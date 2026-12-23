@@ -131,6 +131,13 @@ export interface CitationsResult {
   counts: { cites: number; cited_by: number };
 }
 
+export interface PreparatoryResult {
+  celex_id: string;
+  results: Omit<SearchResult, 'title'>[];
+  returned: number;
+  truncated: boolean;
+}
+
 export interface CaseLawQueryParams {
   /** Title substring to search for among case law (case-insensitive CONTAINS). */
   query?: string;
