@@ -62,6 +62,18 @@ export interface EffectDate {
   note: string | null;
 }
 
+export interface JudgmentDetails {
+  procedure_languages: string[];
+  advocates_general: string[];
+  opinion_celex_ids: string[];
+  judges_rapporteur: string[];
+  court_formations: string[];
+  national_decisions?: string[];
+  literature?: string[];
+  literature_total?: number;
+  literature_truncated?: boolean;
+}
+
 export interface MetadataResult {
   celex_id: string;
   title: string;
@@ -85,6 +97,8 @@ export interface MetadataResult {
   directory_codes: string[];
   /** CELEX IDs of the legal acts this act is based on (its legal basis). */
   legal_basis: string[];
+  /** Judgments only. Null if the additional lookup failed. */
+  case_details?: JudgmentDetails | null;
   eurlex_url: string;
 }
 
@@ -115,6 +129,13 @@ export interface CitationsResult {
    * `cited_by` counts the inverse rows (other acts reference this one).
    */
   counts: { cites: number; cited_by: number };
+}
+
+export interface PreparatoryResult {
+  celex_id: string;
+  results: Omit<SearchResult, 'title'>[];
+  returned: number;
+  truncated: boolean;
 }
 
 export interface CaseLawQueryParams {

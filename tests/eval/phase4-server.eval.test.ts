@@ -51,14 +51,14 @@ describe('Phase 4 Eval – Server', () => {
     expect(server1).not.toBe(server2)
   })
 
-  it('server registers all 12 tools', async () => {
+  it('server registers all 13 tools', async () => {
     const pair = await createTestPair()
     pairs.push(pair)
 
     const { tools } = await pair.client.listTools()
     const toolNames = tools.map((t) => t.name).sort()
 
-    expect(tools).toHaveLength(12)
+    expect(tools).toHaveLength(13)
     expect(toolNames).toEqual([
       'eurlex_by_eurovoc',
       'eurlex_case_law',
@@ -67,6 +67,7 @@ describe('Phase 4 Eval – Server', () => {
       'eurlex_fetch',
       'eurlex_guide',
       'eurlex_metadata',
+      'eurlex_preparatory',
       'eurlex_search',
       'eurlex_sparql',
       'eurlex_structure',

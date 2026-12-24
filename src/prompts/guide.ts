@@ -14,8 +14,13 @@ Fetches the full text of a legal act. Identify it by celex_id, eli (short form "
 ### eurlex_metadata — Metadata lookup
 Returns dates (document, entry into force, application, end of validity, transposition), in-force status, authors, legal basis (CELEX IDs of the acts it is based on), EuroVoc descriptors, and directory codes. date_entry_into_force ≠ date_application (GDPR: in force 2016-05-24, applies from 2018-05-25); dates_effect lists every effect date with its type, including partial-application dates for staggered acts such as the AI Act. If the requested translation is missing, the title is empty and work metadata remains available. Identify the act by celex_id, eli, or oj_ref (exactly one) — same identifier inputs as eurlex_fetch.
 
+For judgments, case_details lists procedure languages, Advocates General, opinion CELEX IDs, judges-rapporteur and court formations. Pass an opinion CELEX to eurlex_fetch. Set include_case_references=true for national decisions and up to 20 literature entries with the total recorded by Cellar. Coverage is incomplete.
+
 ### eurlex_citations — Citations & relationships
 Finds citations, legal basis, and amendments for a legal act. Directions: cites (referenced by this act), cited_by (acts referencing this one), both (a balanced split of both directions, with a counts field reporting how many of each side were found).
+
+### eurlex_preparatory — Legislative history
+Pass an adopted act's sector-3 celex_id to find its proposal, impact assessments, opinions and Parliament and Council positions. Results are ordered by date and CELEX. Pass each celex unchanged to eurlex_fetch. Council working documents, trilogue papers and committee reports may be missing.
 
 ### eurlex_by_eurovoc — Thematic search
 Searches legal acts by EuroVoc concept. Finds documents that don't have the search term in their title — the right tool for "documents about X". Accepts a label ("artificial intelligence") or an HTTP or HTTPS URI ("https://eurovoc.europa.eu/3030"). Each CELEX appears once.
@@ -44,6 +49,7 @@ Runs a raw, read-only SPARQL query directly against the Cellar endpoint for ques
 - 3 = EU secondary legislation (regulations, directives, decisions)
 - Then: year (4 digits) + type letter + document number
 - Examples: 32024R1689 (AI Act), 32016R0679 (GDPR), 32022L2555 (NIS2)
+- 5 = preparatory documents, e.g. 52012PC0011 (GDPR proposal) and 52016AG0006(01) (Council position)
 - 6 = case law: 6 + year of the case number + document code + 4-digit case number
 - Document codes: CJ / TJ judgment, CO / TO order, CC / TC Advocate General opinion (C = Court of Justice, T = General Court)
 - Examples: judgment C-131/12 (Google Spain) → 62012CJ0131, order T-548/25 → 62025TO0548
@@ -96,10 +102,12 @@ Actors & concepts:
 - \`cdm:resource_legal_is_about_concept_directory-code\` → directory code
 
 Relationships (work → work):
+- eurlex_preparatory follows \`cdm:resource_legal_adopts_resource_legal\` from act to proposal, shared \`cdm:work_part_of_dossier\` links and \`cdm:work_related_to_work\` in both directions for impact assessments.
 - \`cdm:work_cites_work\`, \`cdm:resource_legal_based_on_resource_legal\`,
   \`cdm:resource_legal_amends_resource_legal\`, \`cdm:resource_legal_repeals_resource_legal\`
 
 Case law (sector 6):
+- Judgment details via eurlex_metadata: \`cdm:case-law_uses_procedure_language\` gives the language of the case. Follow \`cdm:case-law_has_conclusions_opinion_advocate-general/cdm:resource_legal_id_celex\` for the opinion. Use \`cdm:case-law_article_journal_related\` for literature beyond the first 20 entries.
 - \`cdm:case-law_ecli\` → ECLI (uppercase); \`cdm:case-law_interpretes_resource_legal\` → the act interpreted
 - Provision tags are \`owl:Axiom\` annotations on a relation (\`owl:annotatedSource\` ruling, \`owl:annotatedProperty\`, \`owl:annotatedTarget\` act): \`annot:reference_to_modified_location\` on the interprets relation, \`annot:fragment_cited_target\` (+ \`annot:fragment_citing_source\`, the citing paragraphs "N 1 26 34 - 36") on \`cdm:work_cites_work\`. Codes: A17P1LB = Art. 17(1)(b), A04PT7 = Art. 4(7), C39 = recital 39 (\`annot:\` = <http://publications.europa.eu/ontology/annotation#>). Anchor on the act's CELEX first; never REGEX over all literals
 
@@ -117,7 +125,7 @@ Legislative summaries (LEGISSUM):
 2. Use search terms in the language of the title
 3. No hits? Try synonyms (e.g. "AI" vs "artificial intelligence")
 4. Known CELEX ID (or an ELI / OJ reference)? → eurlex_fetch or eurlex_metadata directly
-5. Legal relationships? → eurlex_citations for citation chains
+5. Legal relationships? → eurlex_citations for citation chains, eurlex_preparatory for legislative history
 6. Consolidated version? → eurlex_consolidated for the currently in-force text; with date for the version that applied on a given day (e.g. a judgment date). For an article of it: eurlex_structure(consolidated_celex), then eurlex_fetch(consolidated_celex, format:"plain", offset)
 7. A specific article of a long act (or a numbered paragraph of a CJEU judgment or Advocate General opinion)? → eurlex_structure first to get its offset, then eurlex_fetch(format:"plain", offset) to jump straight to it. For case law (sector 6) the outline lists each numbered paragraph as "Paragraph N", so "read paragraph 72 of a judgment" = eurlex_structure to get its offset, then eurlex_fetch(offset)
 8. Court rulings on an act? → eurlex_case_law (by ecli, sector-6 celex_id, party/title query, or related_celex of the act; add provision for one article, e.g. Art. 17 GDPR)

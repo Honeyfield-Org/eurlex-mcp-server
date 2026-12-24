@@ -9,6 +9,7 @@ import { registerEurovocTool } from './tools/eurovoc.js';
 import { registerFetchTool } from './tools/fetch.js';
 import { registerGuideTool } from './tools/guide.js';
 import { registerMetadataTool } from './tools/metadata.js';
+import { registerPreparatoryTool } from './tools/preparatory.js';
 import { registerSearchTool } from './tools/search.js';
 import { registerSparqlTool } from './tools/sparql.js';
 import { registerStructureTool } from './tools/structure.js';
@@ -29,6 +30,7 @@ export function createServer(): McpServer {
   registerFetchTool(server);
   registerMetadataTool(server);
   registerCitationsTool(server);
+  registerPreparatoryTool(server);
   registerEurovocTool(server);
   registerConsolidatedTool(server);
   registerCaseLawTool(server);

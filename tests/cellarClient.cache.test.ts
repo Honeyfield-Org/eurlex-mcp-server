@@ -32,17 +32,23 @@ async function freshHandlers() {
   return { handleEurlexFetch, handleEurlexStructure, utilities }
 }
 
-it('encodes a treaty CELEX as one path segment in downloads, notices and source links', async () => {
+it.each([
+  [celex, '32016R0679'],
+  ['12016E/TXT', '12016E%2FTXT'],
+  ['52016XC0719(05)', '52016XC0719%2805%29'],
+  ['52016XC0317(01)R(01)', '52016XC0317%2801%29R%2801%29'],
+])('encodes %s in downloads, notices and source links', async (id, segment) => {
   const { handleEurlexFetch, handleEurlexStructure } = await freshHandlers()
-  const input = { celex_id: '12016E/TXT', language: 'ENG' }
-  const expected = 'https://publications.europa.eu/resource/celex/12016E%2FTXT'
+  const input = { celex_id: id, language: 'ENG' }
+  const expected = `https://publications.europa.eu/resource/celex/${segment}`
   fetchMock.mockResolvedValueOnce(new Response(raw))
   const page = await handleEurlexFetch({ ...input, format: 'plain', max_chars: 1000, offset: 0 })
-  expect(page.structuredContent).toMatchObject({ celex_id: input.celex_id, source_url: expected })
-  expect((await handleEurlexStructure(input)).structuredContent?.source_url).toBe(expected)
+  const structure = await handleEurlexStructure(input)
   fetchMock.mockResolvedValueOnce(new Response('', { status: 404 }))
-  await client.effectDatesQuery(input.celex_id)
+  await client.effectDatesQuery(id)
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([expected, expected])
+  expect(page.structuredContent).toMatchObject({ celex_id: id, source_url: expected })
+  expect(structure.structuredContent).toMatchObject({ celex_id: id, source_url: expected })
 })
 
 it('shares a lazy plain rendition across outline and pagination without decoding twice', async () => {

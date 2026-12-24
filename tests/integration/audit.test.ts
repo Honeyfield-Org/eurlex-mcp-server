@@ -8,6 +8,7 @@ import { handleEurlexByEurovoc } from '../../src/tools/eurovoc.js'
 import { handleEurlexFetch } from '../../src/tools/fetch.js'
 import { handleEurlexGuide } from '../../src/tools/guide.js'
 import { handleEurlexMetadata } from '../../src/tools/metadata.js'
+import { handleEurlexPreparatory } from '../../src/tools/preparatory.js'
 import { handleEurlexSearch } from '../../src/tools/search.js'
 import { handleEurlexSparql } from '../../src/tools/sparql.js'
 import { handleEurlexStructure } from '../../src/tools/structure.js'
@@ -296,6 +297,27 @@ describe('Cellar cross-tool audit', () => {
     }
     expect(title.results.every((r) => r.date === day && r.type === 'REG')).toBe(true)
   }, 180_000)
+
+  it.each([
+    ['32016R0679', ['52012PC0011', '52012SC0072', '52016AG0006(01)']],
+    ['32024R1689', ['52021PC0206', '52021SC0084']],
+    ['32014R0596', ['52011PC0651']],
+  ] as const)('finds preparatory documents for %s without returning the act itself', async (celex_id, expected) => {
+    const result = output(await handleEurlexPreparatory({ celex_id, language: 'ENG', limit: 100 }))
+    const ids = result.results.map((entry) => entry.celex)
+    expect(ids).toEqual(expect.arrayContaining([...expected]))
+    expect(ids).not.toContain(celex_id)
+    expect(new Set(ids).size).toBe(result.returned)
+    expect(result.truncated).toBe(false)
+    const dates = result.results.map((entry) => entry.date)
+    expect(dates).toEqual([...dates].sort())
+    if (celex_id === '32016R0679') {
+      const position = result.results.find((entry) => entry.celex === '52016AG0006(01)')!
+      expect(position).toMatchObject({ type: 'POSIT', date: '2016-04-08' })
+      const text = output(await handleEurlexFetch({ ...page, celex_id: position.celex }))
+      expect(text.total_chars).toBeGreaterThan(1000)
+    }
+  }, timeout)
 
   it(
     'keeps the GDPR citation directions balanced and counts consistent',

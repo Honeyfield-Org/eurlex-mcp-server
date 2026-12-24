@@ -27,7 +27,7 @@ Ask your AI assistant questions like:
 
 ## Features
 
-- **12 specialized tools** for searching, fetching, and analyzing EU legal documents (see [Tool Reference](#tool-reference))
+- **13 specialized tools** for searching, fetching, and analyzing EU legal documents (see [Tool Reference](#tool-reference))
 - **Built-in research guidance** -- the server sends short usage instructions (which tool for which question, how CELEX numbers are built) to the client on connect, and the `eurlex_guide` tool returns the full guide, including the CDM cheat sheet for `eurlex_sparql`
 - **EuroVoc thesaurus search** -- find documents by EU taxonomy concepts, with automatic label fallback across all 24 languages
 - **CJEU case law** -- find judgments, orders, and Advocate General opinions by ECLI, CELEX, party/title, or the act they interpret
@@ -175,14 +175,15 @@ deployment should set `MCP_ALLOWED_HOSTS` to its public hostname(s).
 
 ## Tool Reference
 
-The server exposes **12 read-only tools**. Every tool returns a text block and a machine-readable `structuredContent` payload validated against a published `outputSchema`, so MCP clients can consume either representation. The text block is JSON, except for `eurlex_guide`, whose text block is the guide's Markdown. Tools that return titles or document text accept a `language` parameter taking any of the 24 official EU languages as a Cellar 3-letter code (default `ENG`, or whatever `EURLEX_DEFAULT_LANGUAGE` is set to): `BUL`, `SPA`, `CES`, `DAN`, `DEU`, `EST`, `ELL`, `ENG`, `FRA`, `GLE`, `HRV`, `ITA`, `LAV`, `LIT`, `HUN`, `MLT`, `NLD`, `POL`, `POR`, `RON`, `SLK`, `SLV`, `FIN`, `SWE`.
+The server exposes **13 read-only tools**. Every tool returns a text block and a machine-readable `structuredContent` payload validated against a published `outputSchema`, so MCP clients can consume either representation. The text block is JSON, except for `eurlex_guide`, whose text block is the guide's Markdown. Tools that return titles or document text accept a `language` parameter taking any of the 24 official EU languages as a Cellar 3-letter code (default `ENG`, or whatever `EURLEX_DEFAULT_LANGUAGE` is set to): `BUL`, `SPA`, `CES`, `DAN`, `DEU`, `EST`, `ELL`, `ENG`, `FRA`, `GLE`, `HRV`, `ITA`, `LAV`, `LIT`, `HUN`, `MLT`, `NLD`, `POL`, `POR`, `RON`, `SLK`, `SLV`, `FIN`, `SWE`.
 
 | Tool | Purpose |
 |------|---------|
 | `eurlex_search` | Title-substring search over legislation |
 | `eurlex_fetch` | Full text of an act (by CELEX / ELI / OJ reference) |
-| `eurlex_metadata` | Structured metadata for an act |
+| `eurlex_metadata` | Structured metadata for an act or judgment |
 | `eurlex_citations` | Citation graph (cites / cited-by / amends / …) |
+| `eurlex_preparatory` | Proposals, impact assessments and positions leading to an adopted act |
 | `eurlex_by_eurovoc` | Thematic search by EuroVoc concept |
 | `eurlex_consolidated` | Consolidated text that applies today, or on a given date |
 | `eurlex_case_law` | CJEU judgments, orders, and AG opinions |
@@ -239,6 +240,7 @@ Retrieve structured metadata for a document: dates (document, entry into force, 
 | `eli` | string | no\* | -- | European Legislation Identifier, short or full form; resolved to a CELEX via Cellar |
 | `oj_ref` | string | no\* | -- | Post-2023 Official Journal reference, e.g. `"OJ:L_202401689"`; resolved to a CELEX via Cellar |
 | `language` | string | no | `"ENG"` | Language for titles and EuroVoc labels: any of the 24 official EU languages (Cellar 3-letter code, e.g. `DEU`, `ENG`, `FRA`, `POL`, `SPA`) |
+| `include_case_references` | boolean | no | `false` | Include national decisions and literature for judgments |
 
 \* Provide exactly one of `celex_id`, `eli`, or `oj_ref`.
 
@@ -248,6 +250,10 @@ Notes on the response:
 - Date fields (`date_document`, `date_entry_into_force`, `date_end_of_validity`, `date_transposition`, `date_application`) are `null` when absent -- including Cellar's `9999-12-31` sentinel for acts with no defined end of validity, which is normalized to `null`. When Cellar holds several values, `date_document` and `date_transposition` report the earliest and `date_end_of_validity` the latest.
 - `date_entry_into_force` and `date_application` are distinct: the GDPR entered into force on `2016-05-24` but applies from `2018-05-25`. Cellar stores every such "date of effect" under one property; `dates_effect` lists all of them ascending with a `type` (`entry_into_force`, `application`, `partial_application`) and the article note (e.g. `"Partial application See Art 113(a)"`). The types come from Cellar's work notice; if that request fails, or the notice states no type for a date, the entry carries `type: "unknown"`, and `date_entry_into_force` is the earliest date not before `date_document`.
 - `directory_codes` are human-readable (`"{code-tail}: {label}"`, where `code-tail` is the fragment after the last `/` of the directory-code URI), not raw URIs.
+
+For judgments (`CJ`, `TJ`, `FJ`), `case_details` lists `procedure_languages`, `advocates_general`, `opinion_celex_ids`, `judges_rapporteur` and `court_formations`. For example, asking for `62000CJ0112` in English returns the English title and `procedure_languages: ["DEU"]`. Pass an opinion CELEX to `eurlex_fetch` for the text. If the additional lookup fails, `case_details` is `null` and the base metadata stays available.
+
+Set `include_case_references: true` to add `national_decisions` (plain text with Cellar markers and notes), the first 20 numbered `literature` entries, `literature_total` and `literature_truncated`. Empty lists mean Cellar has no record. Other decisions and publications may exist.
 
 ### eurlex_citations
 
@@ -261,6 +267,18 @@ Explore the citation graph of a document -- which acts it cites, which acts cite
 | `limit` | number | no | `20` | Max results (1-100) |
 
 With `direction: "both"`, the two directions are queried and split evenly (roughly `limit / 2` each) so that a burst of recent `cited_by` entries can't crowd out `cites` results. The response includes a `counts: { cites, cited_by }` object reporting how many of each were actually found.
+
+### eurlex_preparatory
+
+Find preparatory documents for an adopted act. For example, `{"celex_id":"32016R0679"}` returns the GDPR proposal (`52012PC0011`), its impact assessment (`52012SC0072`) and the Council position (`52016AG0006(01)`), among others. Pass each `celex` unchanged to `eurlex_fetch`, including parentheses.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `celex_id` | string | yes | -- | Sector-3 CELEX of the adopted act |
+| `language` | string | no | `"ENG"` | Language for the EUR-Lex links |
+| `limit` | integer | no | `20` | Maximum number of documents (1–100) |
+
+The tool follows the proposal and dossier links in Cellar. Each sector-5 CELEX appears once in `results`, ordered by date and then CELEX. Entries contain `celex`, `type`, `date` and `eurlex_url`. Missing types and dates are empty strings. `returned` counts the entries and `truncated` indicates more matches than the limit. Even with `truncated: false`, coverage can be incomplete. Council working documents, trilogue papers and Parliament committee reports may be missing.
 
 ### eurlex_by_eurovoc
 
@@ -372,7 +390,7 @@ CELEX identifiers uniquely identify EU legal documents. The format is:
 [sector][year][type][number]
 ```
 
-- **Sector** (1 digit): `3` = legislation, `6` = case law, `7` = national transposition measures (the sectors these tools cover)
+- **Sector** (1 digit): `3` = legislation, `5` = preparatory documents, `6` = case law, `7` = national transposition measures
 - **Year** (4 digits): year of the document (case law: year of the case number, e.g. Google Spain, decided 2014, is C-131/12 → `62012CJ0131`)
 - **Type** (1-2 letters): `R` = regulation, `L` = directive, `D` = decision; for case law a court + document code: `CJ` / `TJ` judgment, `CO` / `TO` order, `CC` Advocate General opinion (`C` = Court of Justice, `T` = General Court)
 - **Number**: sequential number (for case law: the case number, padded to 4 digits, e.g. C-131/12 → `62012CJ0131`, T-548/25 → `62025TO0548`)
@@ -420,7 +438,7 @@ pnpm test:integration tests/integration/effectDates.integration.test.ts  # one f
 ```
 
 The [Cellar live audit](.github/workflows/cellar-audit.yml) runs every Tuesday at
-05:17 UTC and can also be started from GitHub Actions. It checks all twelve tools,
+05:17 UTC and can also be started from GitHub Actions. It checks all thirteen tools,
 including whether outline offsets lead to the right text and whether date filters
 preserve the expected judgments. Pull request checks run offline.
 

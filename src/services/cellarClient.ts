@@ -30,9 +30,11 @@ import type {
   SparqlQueryParams,
   SearchResult,
   MetadataResult,
+  JudgmentDetails,
   EffectDate,
   CitationsResult,
   CitationEntry,
+  PreparatoryResult,
   CaseLawQueryParams,
   CaseLawEntry,
   CaseLawResult,
@@ -360,6 +362,7 @@ export class CellarClient {
   private readonly consolidatedCelexCache: TtlCache<string[]>;
   private readonly now: () => number;
   private readonly metadataCache: TtlCache<MetadataResult>;
+  private readonly judgmentCache: TtlCache<JudgmentDetails>;
   private readonly effectDatesCache: TtlCache<EffectDate[] | null>;
 
   constructor(options: CellarClientOptions = {}) {
@@ -392,6 +395,7 @@ export class CellarClient {
       now,
     );
     this.metadataCache = new TtlCache(METADATA_CACHE_MAX_ENTRIES, METADATA_CACHE_TTL_MS, now);
+    this.judgmentCache = new TtlCache(METADATA_CACHE_MAX_ENTRIES, METADATA_CACHE_TTL_MS, now);
     this.effectDatesCache = new TtlCache(METADATA_CACHE_MAX_ENTRIES, METADATA_CACHE_TTL_MS, now);
   }
 
@@ -918,6 +922,137 @@ export class CellarClient {
     };
 
     return result;
+  }
+
+  /** Keep multi-valued judgment fields out of the main metadata joins (#128). */
+  async judgmentQuery(celexId: string, includeReferences: boolean): Promise<JudgmentDetails> {
+    const key = `${celexId}|${includeReferences}`;
+    const details = await this.judgmentCache.getOrLoad(key, async () => {
+      const paths = {
+        procedure_languages: 'cdm:case-law_uses_procedure_language',
+        advocates_general: 'cdm:case-law_delivered_by_advocate-general/cdm:agent_name',
+        opinion_celex_ids:
+          'cdm:case-law_has_conclusions_opinion_advocate-general/cdm:resource_legal_id_celex',
+        judges_rapporteur: 'cdm:case-law_delivered_by_judge/cdm:agent_name',
+        court_formations: 'cdm:case-law_delivered_by_court-formation',
+        ...(includeReferences && {
+          national_decisions: 'cdm:case-law_national-judgement',
+          literature: 'cdm:case-law_article_journal_related',
+        }),
+      };
+      // One CELEX bounds the lookup. A row LIMIT here would undercount the literature.
+      const sparql = [
+        'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+        'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
+        'SELECT DISTINCT ?field ?value WHERE {',
+        `  ?work cdm:resource_legal_id_celex "${escapeSparqlString(celexId)}"^^xsd:string .`,
+        Object.entries(paths)
+          .map(([field, path]) => `  { ?work ${path} ?value . BIND("${field}" AS ?field) }`)
+          .join('\n  UNION\n'),
+        '} ORDER BY ?field ?value',
+      ].join('\n');
+      interface Row {
+        field: SparqlBindingValue;
+        value: SparqlBindingValue;
+      }
+      const { results } = await this.executeSparql<{ results: { bindings: Row[] } }>(
+        sparql,
+        'lookup',
+      );
+      const values = (field: keyof typeof paths): string[] => {
+        const found = results.bindings
+          .filter((row) => row.field.value === field)
+          .map(({ value: { type, value } }) =>
+            type === 'uri' ? value.slice(value.lastIndexOf('/') + 1) : value.trim(),
+          );
+        return [...new Set(found.filter(Boolean))];
+      };
+      const result: JudgmentDetails = {
+        procedure_languages: values('procedure_languages'),
+        advocates_general: values('advocates_general'),
+        opinion_celex_ids: values('opinion_celex_ids'),
+        judges_rapporteur: values('judges_rapporteur'),
+        court_formations: values('court_formations'),
+      };
+      if (includeReferences) {
+        // Deduplicate whole fragments after normalizing XML layout. Joined cases can
+        // repeat the same *A9* line under different case headings (62018CJ0698).
+        const fragments = values('national_decisions').map((xml) =>
+          stripHtml(xml).trim().replace(/\n\s*/g, '\n'),
+        );
+        result.national_decisions = [...new Set(fragments)]
+          .filter(Boolean)
+          .flatMap((fragment) => fragment.split('\n'));
+        const literature = values('literature').sort((a, b) =>
+          a.localeCompare(b, 'en', { numeric: true }),
+        );
+        result.literature = literature.slice(0, 20);
+        result.literature_total = literature.length;
+        result.literature_truncated = literature.length > result.literature.length;
+      }
+      return result;
+    });
+    return structuredClone(details);
+  }
+
+  /** Follow the proposal and dossier links, excluding ordinary citations (#127). */
+  async preparatoryQuery({
+    celex_id,
+    language,
+    limit,
+  }: {
+    celex_id: string;
+    language: string;
+    limit: number;
+  }): Promise<PreparatoryResult> {
+    // Assessments can link to the proposal (AI Act) or from it (GDPR).
+    // The dossier can also contain the adopted act itself. Keep sector 5 only.
+    const sparql = [
+      'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+      'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
+      'SELECT ?celex (MIN(STR(?typeRaw)) AS ?type) (MAX(STR(?dateRaw)) AS ?date) WHERE {',
+      `  ?act cdm:resource_legal_id_celex "${escapeSparqlString(celex_id)}"^^xsd:string .`,
+      '  { ?act cdm:resource_legal_adopts_resource_legal ?doc }',
+      '  UNION { ?act cdm:work_part_of_dossier ?dossier . ?doc cdm:work_part_of_dossier ?dossier }',
+      '  UNION {',
+      '    VALUES ?rel {',
+      '      cdm:work_related_to_work cdm:resource_legal_influences_resource_legal',
+      '      cdm:resource_legal_amends_resource_legal',
+      '      cdm:resource_legal_contains_ep_opinion_on_resource_legal',
+      '      cdm:resource_legal_contains_eesc_opinion_on_resource_legal',
+      '      cdm:resource_legal_contains_cor_opinion_on_resource_legal',
+      '    }',
+      '    ?act cdm:resource_legal_adopts_resource_legal ?proposal . ?doc ?rel ?proposal',
+      '  }',
+      '  UNION {',
+      '    ?act cdm:resource_legal_adopts_resource_legal ?proposal .',
+      '    ?proposal cdm:work_related_to_work ?doc',
+      '  }',
+      '  ?doc cdm:resource_legal_id_celex ?celex .',
+      '  FILTER(STRSTARTS(STR(?celex), "5"))',
+      '  OPTIONAL { ?doc cdm:work_has_resource-type ?typeRaw }',
+      '  OPTIONAL { ?doc cdm:work_date_document ?dateRaw }',
+      '}',
+      'GROUP BY ?celex',
+      'ORDER BY ?date ?celex',
+      `LIMIT ${limit + 1}`,
+    ].join('\n');
+    interface Row {
+      celex: SparqlBindingValue;
+      type?: SparqlBindingValue;
+      date?: SparqlBindingValue;
+    }
+    const {
+      results: { bindings },
+    } = await this.executeSparql<{ results: { bindings: Row[] } }>(sparql, 'lookup');
+    const locale = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
+    const results = bindings.slice(0, limit).map(({ celex, type, date }) => ({
+      celex: celex.value,
+      type: type?.value.split('/').pop() ?? '',
+      date: date?.value ?? '',
+      eurlex_url: `${EURLEX_BASE}/${locale}/TXT/?uri=CELEX:${celex.value}`,
+    }));
+    return { celex_id, results, returned: results.length, truncated: bindings.length > limit };
   }
 
   /**

@@ -15,12 +15,12 @@ export const INSTRUCTIONS_MAX_CHARS = 2048;
 export const SERVER_INSTRUCTIONS = `EUR-Lex research server: EU law from the Publications Office (Cellar). All tools are read-only.
 
 Which tool:
-1. Known act (CELEX such as 12016E/TXT, ELI link or OJ reference)? eurlex_fetch for the text, eurlex_metadata for dates and in-force status.
+1. Known CELEX, ELI or OJ reference? eurlex_fetch for text, eurlex_metadata for dates, in-force status or judgment details (case language, AG, opinion).
 2. eurlex_search matches titles only (contiguous phrase, in the title's language). For topics use eurlex_by_eurovoc (label or URI). No hits: try synonyms or another language.
 3. Text in force today, with all amendments merged: eurlex_consolidated; with date (YYYY-MM-DD) the version that applied on that day. Pass its consolidated_celex to eurlex_structure/eurlex_fetch: offsets of the original act do not fit consolidated text.
 4. One article of a long act, or paragraph N of a judgment or AG opinion: eurlex_structure for its offset, then eurlex_fetch(format:"plain", offset) in the same language.
 5. Court rulings: prefer eurlex_case_law (case number, ECLI, CELEX, party name, or related_celex of the act). Rulings on one article: add provision, e.g. related_celex 32016R0679 + provision "17(1)".
-6. Citations, legal basis, amendments: eurlex_citations. National transposition of a directive: eurlex_transposition. Plain-language overview: eurlex_summary.
+6. Citations, legal basis, amendments: eurlex_citations. Proposals, impact assessments and legislative history: eurlex_preparatory. National measures: eurlex_transposition. Overview: eurlex_summary.
 7. Anything else: eurlex_sparql. Call eurlex_guide first for the CDM property cheat sheet.
 
 CELEX numbers:

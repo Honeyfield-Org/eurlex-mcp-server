@@ -28,7 +28,9 @@ import { LANGUAGE_CODES } from '../languages.js';
 
 /** Keep a CELEX such as 12016E/TXT in one REST path segment. */
 export function cellarDocumentUrl(celexId: string): string {
-  return `${CELLAR_REST_BASE}/${encodeURIComponent(celexId)}`;
+  // Cellar returns 404 for literal parentheses, which encodeURIComponent leaves intact.
+  const segment = encodeURIComponent(celexId).replaceAll('(', '%28').replaceAll(')', '%29');
+  return `${CELLAR_REST_BASE}/${segment}`;
 }
 
 /** Base of the ELI literal stored in `cdm:resource_legal_eli`. */
