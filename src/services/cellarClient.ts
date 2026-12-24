@@ -975,14 +975,14 @@ export class CellarClient {
         court_formations: values('court_formations'),
       };
       if (includeReferences) {
-        // Preserve the original *A9*, *P1*, … markers and accompanying notes.
-        const paragraphs = values('national_decisions').flatMap((xml) =>
-          stripHtml(xml)
-            .split('\n')
-            .map((line) => line.trim())
-            .filter(Boolean),
+        // Deduplicate whole fragments after normalizing XML layout. Joined cases can
+        // repeat the same *A9* line under different case headings (62018CJ0698).
+        const fragments = values('national_decisions').map((xml) =>
+          stripHtml(xml).trim().replace(/\n\s*/g, '\n'),
         );
-        result.national_decisions = [...new Set(paragraphs)];
+        result.national_decisions = [...new Set(fragments)]
+          .filter(Boolean)
+          .flatMap((fragment) => fragment.split('\n'));
         const literature = values('literature').sort((a, b) =>
           a.localeCompare(b, 'en', { numeric: true }),
         );

@@ -78,6 +78,43 @@ it('preserves national markers and counts distinct literature before taking the 
   expect(query).toContain('cdm:case-law_article_journal_related')
 })
 
+it('keeps the same national decision under both headings in joined cases', async () => {
+  const bindings = [
+    row(
+      'national_decisions',
+      `<national_judgement>
+      <p>** AFFAIRE C-698/18 **</p><p>*A9* Tribunalul Specializat Mureş</p>
+      <p>** AFFAIRE C-699/18 **</p><p>*A9* Tribunalul Specializat Mureş</p>
+    </national_judgement>`,
+    ),
+  ]
+  fetchMock.mockResolvedValueOnce(Response.json({ results: { bindings } }))
+  expect((await client.judgmentQuery('62018CJ0698', true)).national_decisions).toEqual([
+    '** AFFAIRE C-698/18 **',
+    '*A9* Tribunalul Specializat Mureş',
+    '** AFFAIRE C-699/18 **',
+    '*A9* Tribunalul Specializat Mureş',
+  ])
+})
+
+it('returns only one copy of a national decision fragment with different XML spacing', async () => {
+  const bindings = [
+    row(
+      'national_decisions',
+      '<national_judgement><p>*A9* A</p><p>*P1* B</p></national_judgement>',
+    ),
+    row(
+      'national_decisions',
+      `<national_judgement>
+      <p>*A9* A</p>
+      <p>*P1* B</p>
+    </national_judgement>`,
+    ),
+  ]
+  fetchMock.mockResolvedValueOnce(Response.json({ results: { bindings } }))
+  expect((await client.judgmentQuery(celex, true)).national_decisions).toEqual(['*A9* A', '*P1* B'])
+})
+
 it('caches empty results separately by reference mode and returns independent arrays', async () => {
   fetchMock.mockImplementation(async () => Response.json({ results: { bindings: [] } }))
   const first = await client.judgmentQuery(celex, false)
