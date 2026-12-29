@@ -48,6 +48,29 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
     60_000,
   )
 
+  it.each([
+    ['62000CJ0112', 'DEU', 97, [3, 4, 5, 9]],
+    ['62005CJ0341', 'DEU', 121, [13]],
+    ['62005CJ0341', 'NLD', 121, [13]],
+  ] as const)(
+    '%s in %s keeps paragraphs starting with a section sign (#132)',
+    async (celex_id, language, count, numbers) => {
+      const result = await handleEurlexStructure({ celex_id, language })
+      expect(result.isError).toBeFalsy()
+      const paragraphs = result.structuredContent!.outline.filter((e) =>
+        e.label.startsWith('Paragraph '),
+      )
+      expect(paragraphs).toHaveLength(count)
+      const plain = await sharedCellarClient.fetchDocument(celex_id, language, 'plain')
+      for (const n of numbers) {
+        const entry = paragraphs[n - 1]
+        expect(entry.label).toBe(`Paragraph ${n}`)
+        expect(plain.startsWith(`${n} §`, entry.offset)).toBe(true)
+      }
+    },
+    60_000,
+  )
+
   it('Kadi skips the headnotes and quoted paragraph numbers before the outline cap (#132)', async () => {
     const input = { celex_id: '62005CJ0402', language: 'ENG' }
     const result = await handleEurlexStructure(input)

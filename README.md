@@ -32,7 +32,7 @@ Ask your AI assistant questions like:
 - **EuroVoc thesaurus search** -- find documents by EU taxonomy concepts, with automatic label fallback across all 24 languages
 - **CJEU case law** -- find judgments, orders, and Advocate General opinions by ECLI, CELEX, party/title, or the act they interpret
 - **National transposition measures (NIM)** -- list how member states transposed a given directive into national law
-- **Document outline + targeted reading** -- get an act's table of contents with plain-text offsets, then jump straight to a specific article with `eurlex_fetch`; for CJEU case law (CELEX sector 6) the outline also lists numbered paragraphs in judgments, Opinions of the Court and Advocate General opinions as `Paragraph N`, so you can jump to a specific paragraph the same way (paragraph detection is language-independent)
+- **Document outline + targeted reading** -- get an act's table of contents with plain-text offsets, then jump straight to a specific article with `eurlex_fetch`; for CJEU case law (CELEX sector 6) the outline also lists numbered paragraphs in judgments, Opinions of the Court and Advocate General opinions as `Paragraph N`. Detection depends on the layout and can miss paragraphs. Verify the text at the returned offset before citing it.
 - **Plain-language summaries** -- retrieve the EU's LEGISSUM summary of an act
 - **Raw SPARQL escape hatch** -- run read-only `SELECT`/`ASK` queries directly against Cellar for questions the other tools can't express
 - **Consolidated versions** -- retrieve the text that applies today of regulations, directives, and decisions, identified by CELEX ID or by doc type + year + number
@@ -316,6 +316,8 @@ Retrieve the consolidated version of a regulation, directive, or decision that a
 ### eurlex_case_law
 
 Search Court of Justice of the EU case law -- judgments, orders, and Advocate General opinions of the Court of Justice and the General Court. Provide **at least one** of `query`, `celex_id`, `ecli`, or `related_celex` (they may be combined). Each result gives `celex`, `ecli`, `title`, `date`, `type`, and `eurlex_url`. For case law prefer this tool over `eurlex_search`: it understands ECLIs and act-to-case-law relations.
+
+Use `celex_id` for a specific ruling, e.g. `{"celex_id":"62012CJ0131"}`. IDs outside sector 6 now return a validation error. To find rulings about an act, pass its ID in `related_celex`, e.g. `{"related_celex":"32016R0679"}`.
 
 Standalone citations such as `Rs. C–594/2012` and `C 594/12` also work when a joined case requires a title search. The `date_from` and `date_to` filters include both calendar days.
 

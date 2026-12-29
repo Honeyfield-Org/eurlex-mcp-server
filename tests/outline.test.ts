@@ -368,6 +368,14 @@ describe('parseOutline() — case-law layouts (#132)', () => {
     expect(paragraphs(text).map(e => e.offset)).toEqual([0, text.indexOf('2 Next')])
   })
 
+  it('keeps consecutive inline paragraphs starting with a section sign at their number offsets', () => {
+    const lines = ['1 Einleitung', '2 Sachverhalt', '3 § 2 VersG lautet:', '4 § 6 VersG bestimmt:', '5 Gründe']
+    const text = lines.join('\n  ')
+    expect(paragraphs(text).map(e => [e.label, e.offset])).toEqual(
+      lines.map((line, i) => [`Paragraph ${i + 1}`, text.indexOf(line)]),
+    )
+  })
+
   it('recognizes spaced dots in legacy AG opinions but not judgment headnotes', () => {
     const text = '1 . In these proceedings\n2 . A distinction\n3 . The case'
     expect(paragraphs(text, 'opinion').map(e => e.label))

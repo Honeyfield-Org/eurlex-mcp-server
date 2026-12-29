@@ -355,7 +355,7 @@ function paragraphMarkers(lines: string[], opinion: boolean): Map<number, Paragr
     const rest = match[3];
     if (!rest.trim()) {
       if (!lines[i - 1]?.trim() && !lines[i + 1]?.trim()) bare.push(marker);
-    } else if (/^\s*[\p{L}\p{N}\p{Pi}\p{Ps}'"]/u.test(rest)) {
+    } else if (/^\s*[\p{L}\p{N}\p{Pi}\p{Ps}'"§]/u.test(rest)) {
       // A date like "29 December 2014 (*1)" can precede paragraph 30.
       if (number <= 31 && /^\s+\p{L}+\s+\d{4}(?:\s*\(.*\))?$/u.test(rest)) continue;
       // Legacy judgments include both "1 By order" and "1BY ORDER".
