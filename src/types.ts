@@ -45,6 +45,8 @@ export interface FetchResult {
   /** Offset to request next to continue reading, or `null` when there is no more content. */
   next_offset: number | null;
   source_url: string;
+  /** Identifies a known extract and the original CELEX. */
+  note?: string;
 }
 
 export interface SearchToolOutput {
@@ -97,7 +99,7 @@ export interface MetadataResult {
   directory_codes: string[];
   /** CELEX IDs of the legal acts this act is based on (its legal basis). */
   legal_basis: string[];
-  /** Judgments only. Null if the additional lookup failed. */
+  /** Judgments and Opinions of the Court. Null if the additional lookup failed. */
   case_details?: JudgmentDetails | null;
   eurlex_url: string;
 }
@@ -311,8 +313,7 @@ export interface StructureResult {
   outline: OutlineEntry[];
   source_url: string;
   /**
-   * Present when no headings were detected (explains why and suggests alternatives)
-   * or when the outline was capped below total_headings (truncation reason).
+   * Flags a known extract, missing headings or paragraphs, or truncation.
    */
   note?: string;
 }

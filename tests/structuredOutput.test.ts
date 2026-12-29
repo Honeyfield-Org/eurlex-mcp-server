@@ -30,7 +30,12 @@ const mock = vi.hoisted(() => ({
 
 vi.mock('../src/services/cellarClient.js', () => ({
   CellarClient: vi.fn(),
-  sharedCellarClient: mock,
+  sharedCellarClient: {
+    ...mock,
+    fetchDocumentWithSource: async (celexId: string, ...args: unknown[]) => ({
+      celexId, content: await mock.fetchDocument(celexId, ...args),
+    }),
+  },
 }))
 
 import { createServer } from '../src/server.js'

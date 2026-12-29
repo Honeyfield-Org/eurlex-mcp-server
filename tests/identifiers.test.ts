@@ -97,6 +97,18 @@ describe('normalizeEliToCanonicalUri()', () => {
 
 describe.each([CELEX_REGEX, DOCUMENT_CELEX_REGEX])('CELEX forms %s', (re) => {
   it.each([
+    'E2007C0660',
+    'E2006C1221(04)',
+    'E2024G01124',
+    'E2009C0326(01)R(01)',
+    'E2006C0150R(01)',
+  ])('accepts EFTA sector IDs such as %s (#130)', (id) => expect(id).toMatch(re))
+  it.each(['EUROPE', 'E2007', 'E2007C0660/TXT', 'E2007C0660(1)', 'E2024G01124_1'])(
+    'rejects malformed EFTA sector ID %s',
+    (id) => expect(id).not.toMatch(re),
+  )
+
+  it.each([
     '12016E/TXT',
     '12016M/TXT',
     '12016P/TXT',

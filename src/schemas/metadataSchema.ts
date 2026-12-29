@@ -10,7 +10,7 @@ export const metadataSchema = z
       .regex(CELEX_REGEX)
       .optional()
       .describe(
-        'CELEX identifier, e.g. "32024R1689" (AI Act). Provide exactly one of celex_id, eli, or oj_ref.',
+        'CELEX identifier, e.g. "32024R1689" (AI Act) or "E2007C0660" (EFTA). Provide exactly one of celex_id, eli, or oj_ref.',
       ),
     eli: z
       .string()
@@ -33,7 +33,7 @@ export const metadataSchema = z
       .boolean()
       .default(false)
       .describe(
-        'For judgments, include national decision references and the first 20 literature entries with the total number recorded by Cellar.',
+        'For judgments and Opinions of the Court, include national decision references and the first 20 literature entries with the total number recorded by Cellar.',
       ),
   })
   .strict();
@@ -65,11 +65,13 @@ export const metadataInputSchema = metadataSchema.superRefine((data, ctx) => {
 const judgmentSchema = z.object({
   procedure_languages: z
     .array(z.string())
-    .describe('Languages of the case as Cellar codes, independent of the requested title language'),
+    .describe(
+      'Procedure language codes recorded by Cellar, independent of the requested title language. Opinions of the Court may list many languages.',
+    ),
   advocates_general: z.array(z.string()),
   opinion_celex_ids: z
     .array(z.string())
-    .describe('CELEX IDs of Advocate General opinions for eurlex_fetch'),
+    .describe('CELEX IDs of Advocate General opinions or views for eurlex_fetch'),
   judges_rapporteur: z.array(z.string()),
   court_formations: z.array(z.string()).describe('Cellar court formation codes'),
   national_decisions: z
@@ -139,7 +141,7 @@ export const metadataOutputSchema = z.object({
     .nullable()
     .optional()
     .describe(
-      'Judgments only. Null if the lookup failed. Empty lists mean no data recorded by Cellar.',
+      'Judgments and Opinions of the Court only. Null if the lookup failed. Empty lists mean no data recorded by Cellar.',
     ),
   eurlex_url: z.string(),
 });

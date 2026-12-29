@@ -291,7 +291,7 @@ a Cellar 3-letter code (default `ENG`, or `EURLEX_DEFAULT_LANGUAGE` if set — s
 |------|---------|
 | `eurlex_search` | Title-**substring** search (not full-text) over acts and, via `resource_type`, case law |
 | `eurlex_fetch` | Full text of an act (by CELEX / ELI / OJ ref), paginated |
-| `eurlex_metadata` | Structured metadata for acts and judgments, with optional national decisions and literature |
+| `eurlex_metadata` | Structured metadata for acts, judgments and Opinions of the Court, with optional national decisions and literature |
 | `eurlex_citations` | Citation graph — cites / cited_by / both |
 | `eurlex_preparatory` | Sector-5 preparatory documents for an adopted act, ordered by date and CELEX |
 | `eurlex_by_eurovoc` | Thematic search by EuroVoc concept (label or URI) |
@@ -348,7 +348,7 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
 - **Title search is substring, not tokenized full-text** — for "documents about
   X" where X may not be in the title, use `eurlex_by_eurovoc`.
 - **CELEX sectors this server touches**: `3` = secondary legislation,
-  `5` = preparatory documents, `6` = case law, `7` = national transposition (NIM), `1` = treaties. `eurlex_consolidated`
+  `5` = preparatory documents, `6` = case law, `7` = national transposition (NIM), `1` = treaties, `E` = EFTA documents. `eurlex_consolidated`
   requires a sector-3 CELEX; `eurlex_case_law` a sector-6; NIMs carry sector-7.
 - **ELI is stored as the unpadded natural act number** (e.g. Data Protection
   Directive is ELI `dir/1995/46` but CELEX `31995L0046`), so ELIs are resolved by
@@ -431,9 +431,21 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   CJEU judgments only), `discussed` if it cites it in several paragraphs,
   `mentioned` if in one. Some upstream tags are malformed (e.g. `A 82`) and
   match nothing.
+- **Court opinions** (`CV`) share the judgment details query. Some CV IDs
+  refer to orders. Check the work type before returning details.
+- **Case-law outlines** compare marker styles separately to avoid picking up
+  numbered summaries or tables. Extracts can skip paragraph numbers. Keep
+  offsets aligned with the cached plain text. Prefer body anchors when available.
+  Use the displayed number because legacy anchors can count rows in extracts.
+- **General Court extracts** (`TJ` and `TO`) use `_EXT` in fetch and structure.
+  Try that suffix only after a 404. Reuse the resolved CELEX for subsequent
+  pages. Some original IDs also serve extracts with ECR markers or
+  explicit publication notices in the markup.
 - **Multipart proposals** such as `52021PC0206` can return HTTP 300 with
   non-contiguous numbered items (`DOC_1`, `DOC_3`) under one manifestation.
   Keep all parts in the shared document cache so plain offsets stay aligned.
+  For two single-item manifestations of the same expression, check actual
+  MIME types with HEAD. Cellar can swap HTML and XHTML labels (#134).
 - **EuroVoc** concept URIs use HTTP in the graph. Match the exact
   language-tagged preferred label first, then try request-language and
   cross-language substrings. Group by CELEX before limiting documents.

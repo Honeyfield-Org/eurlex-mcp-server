@@ -166,6 +166,15 @@ describe('handleEurlexMetadata()', () => {
     expect(mockMetadataQuery).toHaveBeenCalledWith('32024R1689', 'DEU')
   })
 
+  it('accepts an OJ reference that resolves to an EFTA document (#130)', async () => {
+    mockResolveCelexId.mockResolvedValueOnce('E2024G01124')
+    mockMetadataQuery.mockResolvedValueOnce({ ...mockResult, celex_id: 'E2024G01124' })
+
+    const result = await handleEurlexMetadata({ oj_ref: 'OJ:C_202401124', language: 'ENG' })
+
+    expect(result.structuredContent?.celex_id).toBe('E2024G01124')
+  })
+
   it('M-XOR1 – rejects when two identifiers are given at once', async () => {
     const result = await handleEurlexMetadata({
       celex_id: '32024R1689',
@@ -218,7 +227,26 @@ describe('judgment metadata (#128)', () => {
     expect(metadataOutputSchema.parse(result.structuredContent).case_details).toEqual(references)
   })
 
-  it.each(['32024R1689', '62000CC0112'])('keeps %s unchanged without an extra lookup', async celex_id => {
+  it.each([
+    ['62013CV0002', true],
+    ['62017CV0001(02)', false],
+  ] as const)('loads details for Opinion of the Court %s (#136)', async (celex_id, include_case_references) => {
+    mockMetadataQuery.mockResolvedValueOnce({ ...mockResult, celex_id, resource_type: 'OPIN_JUR' })
+    mockJudgmentQuery.mockResolvedValueOnce(details)
+    const result = await handleEurlexMetadata({ celex_id, language: 'ENG', include_case_references })
+    expect(mockJudgmentQuery).toHaveBeenCalledWith(celex_id, include_case_references)
+    expect(metadataOutputSchema.parse(result.structuredContent).case_details).toEqual(details)
+  })
+
+  it('omits case details for an order with a CV identifier (#136)', async () => {
+    const order = { ...mockResult, celex_id: '62015CV0002(02)', resource_type: 'ORDER' }
+    mockMetadataQuery.mockResolvedValueOnce(order)
+    mockJudgmentQuery.mockResolvedValueOnce(details)
+    const result = await handleEurlexMetadata({ celex_id: order.celex_id, language: 'ENG' })
+    expect(result.structuredContent).toEqual(order)
+  })
+
+  it.each(['32024R1689', '62000CC0112', '62013CP0002'])('keeps %s unchanged without an extra lookup', async celex_id => {
     const base = { ...mockResult, celex_id }
     mockMetadataQuery.mockResolvedValueOnce(base)
     const result = await handleEurlexMetadata({ celex_id, language: 'DEU' })
@@ -226,13 +254,16 @@ describe('judgment metadata (#128)', () => {
     expect(mockJudgmentQuery).not.toHaveBeenCalled()
   })
 
-  it('preserves base metadata and signals unavailable case details on failure', async () => {
+  it.each([
+    judgment,
+    { ...mockResult, celex_id: '62013CV0002', resource_type: 'OPIN_JUR' },
+  ])('preserves $celex_id metadata and signals unavailable case details on failure', async (base) => {
     const warn = vi.spyOn(console, 'error').mockImplementation(() => {})
-    mockMetadataQuery.mockResolvedValueOnce(judgment)
+    mockMetadataQuery.mockResolvedValueOnce(base)
     mockJudgmentQuery.mockRejectedValueOnce(new Error('SPARQL endpoint error: 503'))
-    const result = await handleEurlexMetadata({ celex_id: judgment.celex_id, language: 'DEU' })
-    expect(metadataOutputSchema.parse(result.structuredContent)).toEqual({ ...judgment, case_details: null })
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining(judgment.celex_id))
+    const result = await handleEurlexMetadata({ celex_id: base.celex_id, language: 'DEU' })
+    expect(metadataOutputSchema.parse(result.structuredContent)).toEqual({ ...base, case_details: null })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(base.celex_id))
     warn.mockRestore()
   })
 })

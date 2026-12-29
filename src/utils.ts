@@ -212,29 +212,6 @@ const HWS = ' \\t\\u00A0';
 const ROMAN = '[IVXLCDM]+';
 
 /**
- * A CJEU numbered-paragraph line: a whole line that is nothing but a 1–4 digit
- * number (optionally leading whitespace). Group 1 = leading whitespace, group 2
- * = the number — mirroring the heading rules' capture convention.
- */
-const NUMBERED_PARAGRAPH_RE = new RegExp(`^([${HWS}]*)(\\d{1,4})[${HWS}]*$`);
-
-// AG opinions use both "1." on its own line and "1. Text" (#112).
-const OPINION_PARAGRAPH_RE = new RegExp(`^([${HWS}]*)(\\d{1,4})\\.(?=[${HWS}]|$)`);
-
-// Contents and subheadings can start with the expected "N. Text" (62018CC0311).
-// Prefer a standalone "N." for that number, keeping inline markers for the rest.
-function standaloneOpinionMarkers(lines: string[]): Map<number, number> {
-  const markers = new Map<number, number>();
-  for (const [i, line] of lines.entries()) {
-    const match = /^(\d{1,4})\.$/.exec(line.trim());
-    if (!match) continue;
-    const number = Number(match[1]);
-    if (!markers.has(number)) markers.set(number, i);
-  }
-  return markers;
-}
-
-/**
  * Ordered heading rules. Each matches a WHOLE plain-text line — the line must be
  * nothing but the marker word plus its designator — which is what distinguishes a
  * real heading (its own line in the stripped text) from a mid-sentence
@@ -313,31 +290,98 @@ function matchHeading(line: string): MatchedHeading | null {
   return null;
 }
 
+interface ParagraphMarker {
+  number: number;
+  line: number;
+  labelStart: number;
+}
+
+// Headnotes can use the same style and numbering as the judgment (#132).
+// Find the length going forwards, then pick the latest matching sequence
+// going backwards. A short list after the body cannot displace the body.
+function latestSequence(markers: ParagraphMarker[]): ParagraphMarker[] {
+  let end = 0;
+  for (const { number } of markers) {
+    if (number === end + 1) end++;
+  }
+  const result: ParagraphMarker[] = [];
+  for (let i = markers.length - 1; i >= 0; i--) {
+    if (markers[i].number !== end) continue;
+    result.push(markers[i]);
+    end--;
+  }
+  return result.reverse();
+}
+
 /**
- * AG paragraphs must follow the sequence from 1, ignoring unrelated numbers.
- * Judgments instead have a line that is ONLY a 1–4 digit
- * number whose previous AND next line are both blank (empty after trim). CJEU
- * judgments number their paragraphs as bare-number lines set off by blank lines;
- * the blank-line adjacency is the false-positive guard against numbers that
- * appear mid-text (e.g. a numbered list item flush against surrounding prose).
- * A document edge (no previous / no next line) counts as blank. Only enabled for
- * case law — the caller gates on CELEX sector 6.
+ * Prefer the next consecutive number over intervening table cells (62000CJ0003)
+ * or quotations (Kadi). If it never occurs, accept a gap: published extracts
+ * may omit entire sections. Index the last occurrence to keep this linear.
  */
-function matchNumberedParagraph(
-  lines: string[],
-  i: number,
-  expectedOpinionNumber?: number,
-): { number: string; labelStart: number } | null {
-  const dotted = expectedOpinionNumber !== undefined && OPINION_PARAGRAPH_RE.exec(lines[i]);
-  const m = dotted || NUMBERED_PARAGRAPH_RE.exec(lines[i]);
-  if (!m) return null;
-  const [, lead, number] = m;
-  if (expectedOpinionNumber !== undefined && number !== String(expectedOpinionNumber)) return null;
-  if (dotted) return { number, labelStart: lead.length };
-  const prevBlank = i === 0 || lines[i - 1].trim() === '';
-  const nextBlank = i === lines.length - 1 || lines[i + 1].trim() === '';
-  if (!prevBlank || !nextBlank) return null;
-  return { number, labelStart: lead.length };
+function paragraphSequence(markers: ParagraphMarker[], inline: boolean): ParagraphMarker[] {
+  const last = new Map(markers.map(({ number, line }) => [number, line]));
+  const result: ParagraphMarker[] = [];
+  let previous = 0;
+  let consecutive = false;
+  for (const [i, marker] of markers.entries()) {
+    const { number, line } = marker;
+    if (number <= previous) continue;
+    if (inline && !previous) {
+      // When an extract starts above 1, require a pair to establish its start.
+      const next = markers[i + 1]?.number;
+      if (next !== number + 1 && (number !== 1 || next === 1)) continue;
+    } else if (number > previous + 1 && (last.get(previous + 1) ?? -1) > line) {
+      continue;
+    }
+    if (previous && number === previous + 1) consecutive = true;
+    result.push(marker);
+    previous = number;
+  }
+  return inline && !consecutive ? [] : result;
+}
+
+/** Competing layouts must stay separate: a summary or list can also start at 1. */
+function paragraphMarkers(lines: string[], opinion: boolean): Map<number, ParagraphMarker> {
+  const bare: ParagraphMarker[] = [];
+  const inline: ParagraphMarker[] = [];
+  const dotted: ParagraphMarker[] = [];
+  const brackets: ParagraphMarker[] = [];
+  const standalone = new Map<number, number>();
+  for (const [i, line] of lines.entries()) {
+    const match = /^(\s*)([1-9]\d{0,3})(?!\d)(.*)$/u.exec(line);
+    if (!match) continue;
+    const number = Number(match[2]);
+    const marker = { number, line: i, labelStart: match[1].length };
+    const rest = match[3];
+    if (!rest.trim()) {
+      if (!lines[i - 1]?.trim() && !lines[i + 1]?.trim()) bare.push(marker);
+    } else if (/^\s*[\p{L}\p{N}\p{Pi}\p{Ps}'"]/u.test(rest)) {
+      // A date like "29 December 2014 (*1)" can precede paragraph 30.
+      if (number <= 31 && /^\s+\p{L}+\s+\d{4}(?:\s*\(.*\))?$/u.test(rest)) continue;
+      // Legacy judgments include both "1 By order" and "1BY ORDER".
+      inline.push(marker);
+    } else if (opinion && /^\s*\.(?:\s|$)/.test(rest)) {
+      dotted.push(marker);
+      if (rest.trim() === '.' && !standalone.has(number)) standalone.set(number, i);
+    } else if (opinion && /^\)\s/.test(rest)) {
+      brackets.push(marker);
+    }
+  }
+
+  // Prefer standalone "N." to the contents (#112), unless these markers
+  // belong to a short list after the actual opinion (62002CC0385).
+  const preferred = dotted.filter(({ number, line }) => (standalone.get(number) ?? line) === line);
+  const prefix = latestSequence(inline);
+  const start = prefix.length > 1 ? inline.indexOf(prefix[0]) : 0;
+  const layouts = [
+    latestSequence(preferred),
+    latestSequence(dotted),
+    paragraphSequence(bare, false),
+    paragraphSequence(inline.slice(start), true),
+    paragraphSequence(brackets, true),
+  ];
+  const best = layouts.reduce((a, b) => (a.length >= b.length ? a : b));
+  return new Map(best.map((marker) => [marker.line, marker]));
 }
 
 /**
@@ -361,6 +405,36 @@ function subtitleAfter(lines: string[], i: number): string {
 }
 
 /**
+ * A quoted ruling can repeat an entire run of numbers (62016CJ0611). Cellar
+ * anchors only the ruling's own paragraphs. Mark the digits before stripping
+ * tags and verify that stripping produced the exact text served by fetch.
+ */
+function anchoredParagraphs(raw: string, plain: string): Map<number, ParagraphMarker> | undefined {
+  // Legacy C01 paragraphs use named anchors. S01 headnotes repeat their names.
+  // Read the displayed number: in 62021TJ0360, point1 is paragraph 2.
+  const tagged = raw
+    .replace(/(<p\b[^>]*\sid="point([1-9]\d{0,3})"[^>]*>\s*)(?=\2(?!\d))/gi, '$1\uE000')
+    .replace(
+      /(<p class="C01Point(?:numerote)?AltN">\s*<a name="point\d+">)(?=[1-9]\d{0,3}(?!\d))/gi,
+      '$1\uE000',
+    );
+  if (tagged === raw) return;
+  const marked = stripHtml(tagged);
+  if (marked.replaceAll('\uE000', '') !== plain) return;
+  const points = new Map<number, ParagraphMarker>();
+  let previous = 0;
+  for (const [line, text] of marked.split('\n').entries()) {
+    const match = /^(\s*)\uE000(\d+)/.exec(text);
+    if (!match) continue;
+    const number = Number(match[2]);
+    if (number <= previous) return;
+    points.set(line, { line, number, labelStart: match[1].length });
+    previous = number;
+  }
+  return points.size ? points : undefined;
+}
+
+/**
  * Extracts headings from the plain text that `eurlex_fetch` passes to
  * `sliceContent`. Measure offsets after entity decoding and whitespace
  * normalization so they point directly into the cached plain rendition.
@@ -371,14 +445,18 @@ function subtitleAfter(lines: string[], i: number): string {
 export function parseOutline(
   plainText: string,
   maxEntries = 300,
-  opts: { numberedParagraphs?: boolean | 'opinion' } = {},
+  opts: { numberedParagraphs?: boolean | 'opinion'; raw?: string } = {},
 ): Outline {
   const lines = plainText.split('\n');
-  const markers =
-    opts.numberedParagraphs === 'opinion' ? standaloneOpinionMarkers(lines) : undefined;
+  let markers: Map<number, ParagraphMarker> | undefined;
+  if (opts.numberedParagraphs) {
+    // Quotes can outnumber the real paragraphs in an extract. Never fill
+    // gaps in an anchored outline with numbers inferred from the text.
+    markers = opts.raw ? anchoredParagraphs(opts.raw, plainText) : undefined;
+    markers ??= paragraphMarkers(lines, opts.numberedParagraphs === 'opinion');
+  }
   const entries: OutlineEntry[] = [];
   let offset = 0;
-  let nextParagraph = 1;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const h = matchHeading(line);
@@ -390,11 +468,9 @@ export function parseOutline(
         title: subtitleAfter(lines, i),
         offset: offset + h.labelStart,
       });
-    } else if (opts.numberedParagraphs) {
-      const p = matchNumberedParagraph(lines, i, markers ? nextParagraph : undefined);
-      const preferredLine = markers?.get(nextParagraph);
-      if (p && (preferredLine === undefined || preferredLine === i)) {
-        nextParagraph = Number(p.number) + 1;
+    } else {
+      const p = markers?.get(i);
+      if (p) {
         entries.push({
           level: 4,
           label: `Paragraph ${p.number}`,

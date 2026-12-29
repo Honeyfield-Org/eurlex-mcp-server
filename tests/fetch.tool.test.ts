@@ -11,7 +11,9 @@ const { mockFetchDocument, mockResolveCelexId } = vi.hoisted(() => ({
 vi.mock('../src/services/cellarClient.js', () => ({
   CellarClient: vi.fn(),
   sharedCellarClient: {
-    fetchDocument: mockFetchDocument,
+    fetchDocumentWithSource: async (celexId: string, ...args: unknown[]) => ({
+      celexId, content: await mockFetchDocument(celexId, ...args),
+    }),
     // Default: behave like the real dispatch for a celex_id (verbatim), so the
     // existing celex_id-based tests need no per-test setup. eli/oj_ref tests
     // override this to a resolved CELEX.

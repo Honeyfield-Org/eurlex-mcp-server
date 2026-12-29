@@ -3,6 +3,7 @@ import {
   CELLAR_NOTICE_ACCEPT,
   CELLAR_SUMMARY_MIME,
   EURLEX_BASE,
+  EXTRACT_BASE_REGEX,
   DEFAULT_LIMIT,
   REQUEST_TIMEOUT_MS,
   MAX_RETRIES,
@@ -52,7 +53,7 @@ import {
   parseCaseNumber,
 } from './caseNumber.js';
 import { parseNoticeEffectDates } from './cellarNotice.js';
-import { cellarPartUrls } from './cellarParts.js';
+import { parseCellarChoices } from './cellarParts.js';
 import { selectEntryIntoForce } from './effectDates.js';
 import {
   cellarDocumentUrl,
@@ -343,6 +344,39 @@ export interface CellarClientOptions {
   now?: () => number;
 }
 
+function itemMime(response: Response): string | undefined {
+  return response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+}
+
+// Older extracts can be served under the original ID. Only use markers for
+// this case or the Court's explicit publication notice, never a generic
+// reference to an extract (e.g. evidence quoted in the judgment).
+function isExtract(celexId: string, raw: string): boolean {
+  if (celexId.endsWith('_EXT')) return true;
+  if (!EXTRACT_BASE_REGEX.test(celexId)) return false;
+  return (
+    raw.includes(`id="c-ECR_${celexId}_EXT_`) ||
+    raw.includes(`<title>${celexId}_EXT</title>`) ||
+    /Only the paragraphs of (?:the grounds of )?(?:the present|this) (?:judgment|order) which the Court considers it appropriate to publish are reproduced here\./.test(
+      raw,
+    ) ||
+    /Es werden nur die Randnummern(?: des (?:Urteils|Beschlusses))? wiedergegeben, deren Veröffentlichung das Gericht für zweckdienlich erachtet\./.test(
+      raw,
+    ) ||
+    /Ne sont reproduits que les points (?:du présent arrêt|de la présente ordonnance) dont le Tribunal estime la publication utile\./.test(
+      raw,
+    )
+  );
+}
+
+interface DocumentText {
+  /** Original markup for paragraph anchors, never copied into the tool response. */
+  raw: string;
+  celexId: string;
+  content: string;
+  note?: string;
+}
+
 interface DocumentRendition {
   raw: string;
   plain?: string;
@@ -586,7 +620,7 @@ export class CellarClient {
     language: string,
     format: 'plain' | 'xhtml',
     context: { notFoundError: string; notAcceptableError: string },
-  ): Promise<string> {
+  ): Promise<DocumentText> {
     let document: DocumentRendition;
     try {
       document = await this.documentCache.getOrLoad(`${celexId}|${language}`, async () => ({
@@ -603,8 +637,18 @@ export class CellarClient {
       }
       throw error;
     }
-    if (format === 'xhtml') return document.raw;
-    return (document.plain ??= stripHtml(document.raw));
+    const content =
+      format === 'xhtml' ? document.raw : (document.plain ??= stripHtml(document.raw));
+    if (isExtract(celexId, document.raw)) {
+      const baseId = celexId.replace(/_EXT$/, '');
+      return {
+        raw: document.raw,
+        celexId,
+        content,
+        note: `This is an extract of ${baseId}. Paragraphs may be missing. Use ${baseId} for metadata and citations.`,
+      };
+    }
+    return { raw: document.raw, celexId, content };
   }
 
   /**
@@ -631,7 +675,11 @@ export class CellarClient {
       // One timeout and retry budget covers the whole rendition. Never cache or
       // return an incomplete proposal if an annex fails to download.
       const page = `${EURLEX_BASE}/${httpLang}/TXT/?uri=CELEX:${celexId}`;
-      const urls = cellarPartUrls(await response.text());
+      const choices = parseCellarChoices(await response.text());
+      const urls =
+        choices?.kind === 'alternatives'
+          ? await this.selectXhtml(choices.urls, options)
+          : choices?.urls;
       if (!urls) {
         throw new HttpStatusError(
           `Document ${celexId} has ambiguous alternatives (HTTP 300). Select a rendition at ${page}`,
@@ -642,13 +690,12 @@ export class CellarClient {
       for (const part of urls) {
         // Inspect 3xx without following the link or retrying a redirect as a network error.
         const item = await fetch(part, { ...options, redirect: 'manual' });
-        const mime = item.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-        if (
-          (item.status >= 300 && item.status < 500) ||
-          (item.status === 200 &&
-            mime &&
-            !['application/xhtml+xml', 'text/html', 'text/plain'].includes(mime))
-        ) {
+        const mime = itemMime(item);
+        const validType =
+          choices?.kind === 'alternatives'
+            ? mime === 'application/xhtml+xml'
+            : !mime || ['application/xhtml+xml', 'text/html', 'text/plain'].includes(mime);
+        if ((item.status >= 300 && item.status < 500) || (item.status === 200 && !validType)) {
           // A missing part is not a missing CELEX. Leave 202 and 5xx to the retry policy.
           const name = part.slice(part.lastIndexOf('/') + 1);
           throw new Error(
@@ -659,6 +706,22 @@ export class CellarClient {
       }
       return parts.join('\n\n');
     });
+  }
+
+  // Cellar swaps the HTML and XHTML labels on 62011TJ0237. Probe the actual
+  // formats and only resolve the known pair of XHTML and simplified HTML.
+  private async selectXhtml(urls: string[], options: RequestInit): Promise<string[] | null> {
+    const types = await Promise.all(
+      urls.map(async (url) => {
+        const head = await fetch(url, { ...options, method: 'HEAD', redirect: 'manual' });
+        if (head.status === 202 || head.status >= 500) {
+          throw new HttpStatusError(`Rendition check failed: HTTP ${head.status}`, head.status);
+        }
+        return head.status === 200 ? itemMime(head) : undefined;
+      }),
+    );
+    const index = types.indexOf('application/xhtml+xml');
+    return index >= 0 && types.includes('text/html') ? [urls[index]] : null;
   }
 
   private async readRendition(response: Response): Promise<string> {
@@ -696,10 +759,37 @@ export class CellarClient {
     language: string,
     format: 'plain' | 'xhtml' = 'xhtml',
   ): Promise<string> {
-    return this.fetchCellarDocument(celex_id, language, format, {
-      notFoundError: `Document not found: ${celex_id}. Cellar holds no XHTML or HTML rendition for it — the document may be PDF-only on EUR-Lex, or the CELEX ID may be wrong.`,
-      notAcceptableError: `Document ${celex_id} is not available in XHTML format. Older documents may only exist as PDF on EUR-Lex.`,
-    });
+    return (await this.fetchDocumentWithSource(celex_id, language, format)).content;
+  }
+
+  /** Keep the actual source ID with the text so offsets and later pages refer to the same rendition. */
+  async fetchDocumentWithSource(
+    celexId: string,
+    language: string,
+    format: 'plain' | 'xhtml',
+  ): Promise<DocumentText> {
+    const read = (celex_id: string): Promise<DocumentText> =>
+      this.fetchCellarDocument(celex_id, language, format, {
+        notFoundError: `Document not found: ${celex_id}. Cellar holds no XHTML or HTML rendition for it — the document may be PDF-only on EUR-Lex, or the CELEX ID may be wrong.`,
+        notAcceptableError: `Document ${celex_id} is not available in XHTML format. Older documents may only exist as PDF on EUR-Lex.`,
+      });
+    try {
+      return await read(celexId);
+    } catch (error) {
+      if (
+        !(error instanceof HttpStatusError) ||
+        error.status !== 404 ||
+        !EXTRACT_BASE_REGEX.test(celexId)
+      ) {
+        throw error;
+      }
+      try {
+        return await read(`${celexId}_EXT`);
+      } catch (fallbackError) {
+        if (fallbackError instanceof HttpStatusError && fallbackError.status === 404) throw error;
+        throw fallbackError;
+      }
+    }
   }
 
   /**
@@ -2206,7 +2296,7 @@ export class CellarClient {
     }
 
     // Step 2: Fetch from Cellar REST via the shared helper (same as fetchDocument)
-    const content = await this.fetchCellarDocument(consolidatedCelex, language, format, {
+    const { content } = await this.fetchCellarDocument(consolidatedCelex, language, format, {
       notFoundError:
         `No consolidated version available for ${docType}/${year}/${number} (${consolidatedCelex} could not be retrieved). ` +
         'Use eurlex_fetch with the CELEX ID for the original OJ version.',
