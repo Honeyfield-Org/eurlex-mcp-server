@@ -257,9 +257,7 @@ describe('parseOutline() — large-document cap', () => {
 })
 
 describe('parseOutline() — CJEU numbered paragraphs (case law)', () => {
-  // In a CJEU judgment's plain text each numbered paragraph sits on its own line
-  // as a bare number, surrounded by blank lines. With { numberedParagraphs: true }
-  // the parser must surface these as level-4 entries; without the flag it must not.
+  // Modern judgments usually put the number on its own line.
   const plain = [
     'The Court gives the following judgment.',
     '',
@@ -338,5 +336,89 @@ describe('parseOutline() — CJEU numbered paragraphs (case law)', () => {
     const p12 = entries.find((e) => e.label === 'Paragraph 12')
     expect(art5?.level).toBe(4)
     expect(p12).toBeDefined()
+  })
+})
+
+describe('parseOutline() — case-law layouts (#132)', () => {
+  const paragraphs = (text: string, numberedParagraphs: true | 'opinion' = true) =>
+    parseOutline(text, 300, { numberedParagraphs }).entries
+
+  it.each(['', '.'])('skips repeated headnotes with the same "%s" numbering as the body', dot => {
+    const text = [
+      '1' + dot + ' Headnote', '2' + dot + ' Summary',
+      '1' + dot + ' By judgment', '2' + dot + ' Those questions', '3' + dot + ' Finally',
+    ].join('\n')
+    expect(paragraphs(text, dot ? 'opinion' : true).map(e => e.offset)).toEqual(
+      ['1' + dot + ' By', '2' + dot + ' Those', '3' + dot + ' Finally'].map(s => text.indexOf(s)),
+    )
+  })
+
+  it('prefers the longer dotted opinion body to its conclusion and footnotes', () => {
+    const text = [
+      '1. First', '2. Quotation', '2. Second', '3. Third', '1.', 'Order', '2.', 'Costs',
+      '1 – Original language', '2 – Regulation', '3 – Directive', '4 – Judgment',
+    ].join('\n')
+    expect(paragraphs(text, 'opinion').map(e => e.offset)).toEqual(
+      ['1. First', '2. Second', '3. Third'].map(s => text.indexOf(s)),
+    )
+  })
+
+  it('ignores percentages and footnotes even when their numbers fit', () => {
+    const text = '1 Initial\n2 % FAT\n2 Next\n85 % PURE BUTYRIC FAT\n86 – Note'
+    expect(paragraphs(text).map(e => e.offset)).toEqual([0, text.indexOf('2 Next')])
+  })
+
+  it('keeps consecutive inline paragraphs starting with a section sign at their number offsets', () => {
+    const lines = ['1 Einleitung', '2 Sachverhalt', '3 § 2 VersG lautet:', '4 § 6 VersG bestimmt:', '5 Gründe']
+    const text = lines.join('\n  ')
+    expect(paragraphs(text).map(e => [e.label, e.offset])).toEqual(
+      lines.map((line, i) => [`Paragraph ${i + 1}`, text.indexOf(line)]),
+    )
+  })
+
+  it('recognizes spaced dots in legacy AG opinions but not judgment headnotes', () => {
+    const text = '1 . In these proceedings\n2 . A distinction\n3 . The case'
+    expect(paragraphs(text, 'opinion').map(e => e.label))
+      .toEqual(['Paragraph 1', 'Paragraph 2', 'Paragraph 3'])
+    expect(paragraphs(text)).toEqual([])
+  })
+
+  it('finds inline numbers in the grounds, skipping headnotes, dates and lists', () => {
+    const text = [
+      '18 December 2014', '1. Headnote', '2. Headnote', '1 . Summary', '2 . Summary',
+      ' 1BY ORDER', '2\u00a0The request', '1. Quotation', '3 The Court', '1. Costs',
+    ].join('\n')
+    expect(paragraphs(text).map(e => e.offset)).toEqual([
+      text.indexOf('1BY'), text.indexOf('2\u00a0The'), text.indexOf('3 The'),
+    ])
+    expect(parseOutline(text).entries).toEqual([])
+  })
+
+  it.each([1, 18, 29])('ignores a date on day %i before an extract starting at 30', day => {
+    const date = day + ' December 2014'
+    expect(paragraphs(date + '\nJudgment')).toEqual([])
+    expect(paragraphs(date + '\n30 First\n31 Second\n32 Third\n54 Last')
+      .map(e => e.label)).toEqual(['Paragraph 30', 'Paragraph 31', 'Paragraph 32', 'Paragraph 54'])
+  })
+
+  it('keeps gaps in extracts and skips table cells between 12 and 13', () => {
+    const text = [1, 3, 4, 12, 450, 450, 50, 100, 100, 350, 250, 260, 13, 14, 28]
+      .map(n => n + '\n\nText').join('\n\n')
+    expect(paragraphs(text).map(e => e.label)).toEqual(
+      [1, 3, 4, 12, 13, 14, 28].map(n => 'Paragraph ' + n),
+    )
+  })
+
+  it('prefers the body of an opinion to its dotted subheadings', () => {
+    const text = '1 First\n1. Belgium\n2 Second\n2. Italy\n3 Third\n4 Fourth\n4. Other States'
+    expect(paragraphs(text, 'opinion').map(e => text.slice(e.offset).split('\n')[0]))
+      .toEqual(['1 First', '2 Second', '3 Third', '4 Fourth'])
+  })
+
+  it('supports parenthesized Court opinion markers after a numbered summary', () => {
+    const text = '1 Summary\n2 Summary\n1) First\n2) Second\n3) Third'
+    expect(paragraphs(text, 'opinion').map(e => e.offset)).toEqual(
+      ['1)', '2)', '3)'].map(marker => text.indexOf(marker)),
+    )
   })
 })

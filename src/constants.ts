@@ -42,11 +42,17 @@ export const MAX_RETRIES = RETRY_DELAYS_MS.length;
 
 // Permit separators only in treaty texts (12016E/TXT) and national measures
 // (72022L2555AUT_202500243). Ordinary IDs include corrigenda such as 32023D2454(02).
-const CELEX = /\d[A-Z0-9()]{4,30}|1\d{4}[A-Z]\/TXT|7\d{4}[A-Z]\d{4}[A-Z]{3}_\d{1,17}/;
+// EFTA IDs may have both a sequence number and a corrigendum, e.g. E2009C0326(01)R(01).
+const CELEX =
+  /\d[A-Z0-9()]{4,30}|1\d{4}[A-Z]\/TXT|7\d{4}[A-Z]\d{4}[A-Z]{3}_\d{1,17}|E\d{4}[A-Z]\d{4,5}(?:\(\d{2}\))?(?:R(?:\(\d{2}\))?)?/;
 export const CELEX_REGEX = new RegExp(`^(?:${CELEX.source})$`);
 
-// Only fetch and structure also accept dated consolidations (#86).
-export const DOCUMENT_CELEX_REGEX = new RegExp(`^(?:${CELEX.source}|0[A-Z0-9()]{4,30}-\\d{8})$`);
+// Only fetch and structure accept dated consolidations and General Court extracts.
+const GENERAL_COURT_CASE = /6\d{4}T[JO]\d{4}(?:\(\d{2}\))?/;
+export const EXTRACT_BASE_REGEX = new RegExp(`^${GENERAL_COURT_CASE.source}$`);
+export const DOCUMENT_CELEX_REGEX = new RegExp(
+  `^(?:${CELEX.source}|0[A-Z0-9()]{4,30}-\\d{8}|${GENERAL_COURT_CASE.source}_EXT)$`,
+);
 
 // In-memory caches expire on read. EuroVoc and notice lookups cache a
 // legitimate null result. Unresolved ELI/OJ lookups return undefined to

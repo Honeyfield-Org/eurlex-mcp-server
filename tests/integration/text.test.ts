@@ -9,6 +9,11 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
   // Counts verified against id/name="pointN" anchors or legacy <dt> terms. These documents
   // also include numbered lists, so a non-empty outline alone is insufficient.
   it.each([
+    ['61990CJ0006', 48],
+    ['61993CC0415', 287],
+    ['62000CJ0003', 129],
+    ['62013CV0002', 258],
+    ['62024CJ0526', 68],
     ['62000CJ0112', 97],
     ['62012CJ0131', 100],
     ['62018CJ0311', 203],
@@ -42,6 +47,56 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
     },
     60_000,
   )
+
+  it.each([
+    ['62000CJ0112', 'DEU', 97, [3, 4, 5, 9]],
+    ['62005CJ0341', 'DEU', 121, [13]],
+    ['62005CJ0341', 'NLD', 121, [13]],
+  ] as const)(
+    '%s in %s keeps paragraphs starting with a section sign (#132)',
+    async (celex_id, language, count, numbers) => {
+      const result = await handleEurlexStructure({ celex_id, language })
+      expect(result.isError).toBeFalsy()
+      const paragraphs = result.structuredContent!.outline.filter((e) =>
+        e.label.startsWith('Paragraph '),
+      )
+      expect(paragraphs).toHaveLength(count)
+      const plain = await sharedCellarClient.fetchDocument(celex_id, language, 'plain')
+      for (const n of numbers) {
+        const entry = paragraphs[n - 1]
+        expect(entry.label).toBe(`Paragraph ${n}`)
+        expect(plain.startsWith(`${n} §`, entry.offset)).toBe(true)
+      }
+    },
+    60_000,
+  )
+
+  it('Kadi skips the headnotes and quoted paragraph numbers before the outline cap (#132)', async () => {
+    const input = { celex_id: '62005CJ0402', language: 'ENG' }
+    const result = await handleEurlexStructure(input)
+    const plain = await sharedCellarClient.fetchDocument(input.celex_id, input.language, 'plain')
+    const out = result.structuredContent!
+    expect(out).toMatchObject({ total_headings: 380, returned: 300, truncated: true })
+    expect(plain.slice(out.outline[0].offset)).toMatch(/^1 By their appeals/)
+    expect(plain.slice(out.outline[217].offset)).toMatch(/^218 With regard to/)
+    expect(plain.slice(out.outline[299].offset)).toMatch(/^300 /)
+  }, 60_000)
+
+  it.each([
+    ['61995CJ0352', 25, '1 By judgment of 3 October 1995'],
+    ['62002CC0385', 57, '1. In these Treaty-infringement proceedings'],
+    ['61976CJ0086', 11, '1 BY AN ORDER OF 27 JULY 1976'],
+    ['61988CC0304', 9, '1 . In these Article 169 proceedings'],
+  ] as const)('%s starts in the body and excludes footnotes and percentages (#132)', async (
+    celex_id, count, first,
+  ) => {
+    const result = await handleEurlexStructure({ celex_id, language: 'ENG' })
+    const plain = await sharedCellarClient.fetchDocument(celex_id, 'ENG', 'plain')
+    const paragraphs = result.structuredContent!.outline.filter(e => e.label.startsWith('Paragraph '))
+    expect(paragraphs).toHaveLength(count)
+    expect(plain.startsWith(first, paragraphs[0].offset)).toBe(true)
+    expect(paragraphs.at(-1)?.label).toBe('Paragraph ' + count)
+  }, 60_000)
 
   it('Schrems II AG offsets match the body anchors, including after the outline cap', async () => {
     const input = { celex_id: '62018CC0311', language: 'ENG' }

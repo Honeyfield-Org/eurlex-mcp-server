@@ -11,7 +11,9 @@ vi.mock('../src/services/cellarClient.js', () => ({
   CellarClient: vi.fn(),
   sharedCellarClient: {
     resolveCelexId: mockResolveCelexId,
-    fetchDocument: mockFetchDocument,
+    fetchDocumentWithSource: async (celexId: string, ...args: unknown[]) => ({
+      celexId, content: await mockFetchDocument(celexId, ...args),
+    }),
   },
 }))
 
@@ -145,13 +147,13 @@ describe('handleEurlexStructure()', () => {
     },
   )
 
-  it('skips numbered contents and subheadings before standalone AG markers', async () => {
+  it.each(['62018CC0311', '62013CV0002'])('skips contents and subheadings before standalone opinion markers in %s', async (celex_id) => {
     const plain = stripHtml(
       '<p>1. First topic</p><p>2. Second topic</p><p>Introduction</p>' +
         '<p>1.</p><p>First paragraph</p><p>2. Subheading</p><p>2.</p><p>Second paragraph</p>',
     )
     mockFetchDocument.mockResolvedValueOnce(plain)
-    const out = parse(await handleEurlexStructure({ celex_id: '62018CC0311', language: 'ENG' }))
+    const out = parse(await handleEurlexStructure({ celex_id, language: 'ENG' }))
     expect(out.outline.map((e) => e.offset)).toEqual([
       plain.indexOf('1.\nFirst paragraph'),
       plain.indexOf('2.\nSecond paragraph'),
@@ -199,6 +201,13 @@ describe('handleEurlexStructure()', () => {
     expect(out.total_headings).toBe(0)
   })
 
+  it('warns when only quoted article headings are detected in a judgment (#132)', async () => {
+    mockFetchDocument.mockResolvedValueOnce('Legal context\nArticle 1\nScope\nArticle 2\nDefinitions')
+    const out = parse(await handleEurlexStructure({ celex_id: '62012CJ0131', language: 'ENG' }))
+    expect(out.outline.map((e) => e.label)).toEqual(['Article 1', 'Article 2'])
+    expect(out.note).toContain('No numbered paragraphs')
+  })
+
   it('ST10 – empty case-law outline: note mentions numbered paragraphs, not heading words', async () => {
     mockResolveCelexId.mockResolvedValueOnce('62017CO0999')
     mockFetchDocument.mockResolvedValueOnce(
@@ -211,6 +220,7 @@ describe('handleEurlexStructure()', () => {
     const out = parse(res)
     expect(out.outline).toEqual([])
     expect(out.note).toContain('numbered paragraph')
+    expect(out.note).not.toMatch(/PDF|short order/i)
   })
 })
 

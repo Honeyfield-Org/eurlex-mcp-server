@@ -120,7 +120,7 @@ describe('Phase 5 – Smoke Tests', () => {
     const fetch = tools.find((t) => t.name === 'eurlex_fetch')
 
     expect(fetch?.annotations).toBeDefined()
-    expect(fetch?.annotations?.title).toBe('Fetch EU legal act full text')
+    expect(fetch?.annotations?.title).toBe('Fetch EU or EFTA document text')
     expect(fetch?.annotations?.readOnlyHint).toBe(true)
     expect(fetch?.annotations?.destructiveHint).toBe(false)
     expect(fetch?.annotations?.idempotentHint).toBe(true)

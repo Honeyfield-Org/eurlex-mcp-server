@@ -57,6 +57,11 @@ describe('caseLawSchema', () => {
     expect(() => caseLawSchema.parse({ celex_id: 'x' })).toThrow()
     expect(() => caseLawSchema.parse({ related_celex: '!' })).toThrow()
   })
+
+  it.each(['E2007C0660', '32016R0679'])('accepts %s as a related act but not a sector-6 ruling', (id) => {
+    expect(() => caseLawInputSchema.parse({ celex_id: id })).toThrow(/sector-6/i)
+    expect(caseLawInputSchema.parse({ related_celex: id }).related_celex).toBe(id)
+  })
 })
 
 describe('caseLawInputSchema (at-least-one refinement)', () => {

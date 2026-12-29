@@ -39,6 +39,7 @@ export const caseLawSchema = z
     celex_id: z
       .string()
       .regex(CELEX_REGEX)
+      .startsWith('6', 'Provide the sector-6 CELEX of a CJEU ruling. Use related_celex for an act.')
       .optional()
       .describe(
         'Sector-6 CELEX identifier of a specific ruling, e.g. "62012CJ0131" (Google Spain).',

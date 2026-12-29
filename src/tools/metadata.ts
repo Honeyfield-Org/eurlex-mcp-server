@@ -48,21 +48,22 @@ export async function handleEurlexMetadata(input: {
         console.error(`eurlex_metadata: Cellar notice unavailable for ${celexId} — ${message}`);
         return null;
       }),
-      // Only judgments (CJ, TJ, FJ) need this language-independent lookup.
-      /^6\d{4}[CTF]J/.test(celexId)
+      // Fetch details in parallel for judgments and Opinions of the Court.
+      /^6\d{4}(?:[CTF]J|CV)/.test(celexId)
         ? sharedCellarClient
             .judgmentQuery(celexId, parsed.include_case_references)
             .catch((error: unknown) => {
               const message = error instanceof Error ? error.message : String(error);
               console.error(
-                `eurlex_metadata: Judgment details unavailable for ${celexId} — ${message}`,
+                `eurlex_metadata: Case details unavailable for ${celexId} — ${message}`,
               );
               return null;
             })
         : undefined,
     ]);
     const result = mergeEffectDates(base, typedDates);
-    if (details !== undefined) result.case_details = details;
+    // Some CV identifiers refer to orders, e.g. 62015CV0002(02).
+    if (details !== undefined && base.resource_type !== 'ORDER') result.case_details = details;
     return {
       content: [{ type: 'text' as const, text: JSON.stringify(result) }],
       structuredContent: result,
@@ -77,7 +78,7 @@ export function registerMetadataTool(server: McpServer): void {
     'eurlex_metadata',
     {
       description:
-        'Fetches metadata for EU acts and judgments. For judgments, case_details gives the language of the case, Advocate General, opinion CELEX IDs, judge-rapporteur and court formation. Set include_case_references=true for national decisions and up to 20 literature entries with a total. Missing references mean Cellar has no record and do not rule out other sources. ' +
+        'Fetches metadata for EU acts and case law. For judgments and Opinions of the Court, case_details gives procedure languages, Advocates General, opinion or view CELEX IDs, judges-rapporteur and court formations. Set include_case_references=true for national decisions and up to 20 literature entries with a total. Missing references mean Cellar has no record and do not rule out other sources. ' +
         'Includes dates (document, entry into force, application, end of validity, transposition), in-force status, authors, legal basis, EuroVoc descriptors and directory codes. date_entry_into_force and date_application are distinct. dates_effect lists every effect date with its type. The title is empty if unavailable in the requested language. Provide exactly one of celex_id (e.g. "62000CJ0112"), eli (e.g. "reg/2016/679" or a full ELI URL) or oj_ref (e.g. "OJ:L_202401689").',
       inputSchema: metadataSchema.shape,
       outputSchema: metadataOutputSchema.shape,

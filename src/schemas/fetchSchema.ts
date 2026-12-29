@@ -15,7 +15,7 @@ export const fetchSchema = z
       .regex(DOCUMENT_CELEX_REGEX)
       .optional()
       .describe(
-        'CELEX identifier, e.g. "32024R1689" (AI Act), or the CELEX of a consolidated version, e.g. "02016R0679-20160504" (the consolidated_celex returned by eurlex_consolidated). Provide exactly one of celex_id, eli, or oj_ref.',
+        'CELEX identifier, e.g. "32024R1689" (AI Act), "E2007C0660" (EFTA), "62024TJ0414_EXT" (General Court extract), or the CELEX of a consolidated version, e.g. "02016R0679-20160504" (the consolidated_celex returned by eurlex_consolidated). Provide exactly one of celex_id, eli, or oj_ref.',
       ),
     eli: z
       .string()
@@ -95,4 +95,5 @@ export const fetchOutputSchema = z.object({
     .nullable()
     .describe('Offset to request next, or null when there is no more content'),
   source_url: z.string().describe('Cellar REST URL of the fetched resource'),
+  note: z.string().optional().describe('Identifies a known extract and its original CELEX'),
 });

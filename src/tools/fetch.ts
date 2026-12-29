@@ -23,10 +23,14 @@ export async function handleEurlexFetch(input: {
 
     // Resolve whichever identifier was given to a CELEX ID (celex_id passes
     // through with no network call; eli/oj_ref are looked up via SPARQL).
-    const celexId = await sharedCellarClient.resolveCelexId(parsed);
+    const requestedId = await sharedCellarClient.resolveCelexId(parsed);
 
-    const document = await sharedCellarClient.fetchDocument(
+    const {
+      content: document,
       celexId,
+      note,
+    } = await sharedCellarClient.fetchDocumentWithSource(
+      requestedId,
       parsed.language,
       parsed.format,
     );
@@ -46,6 +50,7 @@ export async function handleEurlexFetch(input: {
       offset,
       next_offset,
       source_url: cellarDocumentUrl(celexId),
+      ...(note && { note }),
     };
 
     return {
@@ -62,11 +67,11 @@ export function registerFetchTool(server: McpServer): void {
     'eurlex_fetch',
     {
       description:
-        'Fetches the full text of an EU legal act. Identify it by celex_id (e.g. "32024R1689"), by eli (e.g. "reg/2016/679" or a full ELI URL), or by oj_ref (post-2023 Official Journal reference, e.g. "OJ:L_202401689") — provide exactly one. A celex_id or eli identifies the original Official Journal text; for a consolidated version pass its CELEX (e.g. "02016R0679-20160504", the consolidated_celex from eurlex_consolidated) or its dated ELI. For multipart proposals, plain combines the text and xhtml returns successive markup documents separated by a blank line. Paginate long documents with offset and max_chars: pass the previous response\'s next_offset to continue reading until it is null.',
+        'Fetches EU and EFTA documents. For General Court judgments and orders, a 404 triggers a lookup of the _EXT extract. Known extracts carry a note and may omit paragraphs. Use the returned celex_id for subsequent pages. Identify it by celex_id (e.g. "32024R1689"), by eli (e.g. "reg/2016/679" or a full ELI URL), or by oj_ref (post-2023 Official Journal reference, e.g. "OJ:L_202401689") — provide exactly one. A celex_id or eli identifies the original Official Journal text; for a consolidated version pass its CELEX (e.g. "02016R0679-20160504", the consolidated_celex from eurlex_consolidated) or its dated ELI. For multipart proposals, plain combines the text and xhtml returns successive markup documents separated by a blank line. Paginate long documents with offset and max_chars: pass the previous response\'s next_offset to continue reading until it is null.',
       inputSchema: fetchSchema.shape,
       outputSchema: fetchOutputSchema.shape,
       annotations: {
-        title: 'Fetch EU legal act full text',
+        title: 'Fetch EU or EFTA document text',
         readOnlyHint: true,
         destructiveHint: false,
         idempotentHint: true,
