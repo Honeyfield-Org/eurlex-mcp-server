@@ -80,6 +80,42 @@ describe('executeSparql() retry', () => {
     expect(delayFn).not.toHaveBeenCalled()
   })
 
+  it('retries truncated HTTP 200 JSON and accepts a valid empty result', async () => {
+    const { client, delayFn } = makeClientWithFakeDelay()
+    mockFetch
+      .mockResolvedValueOnce(new Response('{"results":{"bindings":['))
+      .mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
+
+    await expect(client.sparqlQuery('test')).resolves.toMatchObject({ results: [] })
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(delayFn.mock.calls).toEqual([[500]])
+  })
+
+  it('retries an empty HTTP 200 body for raw SPARQL and preserves ASK false', async () => {
+    const { client } = makeClientWithFakeDelay()
+    mockFetch
+      .mockResolvedValueOnce(new Response(''))
+      .mockResolvedValueOnce(Response.json({ boolean: false }))
+
+    await expect(client.executeRawSparql('ASK { FILTER(false) }')).resolves.toEqual({ boolean: false })
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('exhausts the retry budget on truncated JSON without caching the failure', async () => {
+    const { client, delayFn } = makeClientWithFakeDelay()
+    const lookup = () => client.resolveEliToCelex('reg/2016/679')
+    mockFetch.mockImplementation(async () => new Response('{"results":'))
+
+    await expect(lookup()).rejects.toThrow(/JSON/i)
+    expect(mockFetch).toHaveBeenCalledTimes(3)
+    expect(delayFn.mock.calls).toEqual([[500], [1500]])
+
+    mockFetch.mockResolvedValueOnce(sparqlOk([{ celex: { value: '32016R0679' } }]))
+    await expect(lookup()).resolves.toBe('32016R0679')
+    await expect(lookup()).resolves.toBe('32016R0679')
+    expect(mockFetch).toHaveBeenCalledTimes(4)
+  })
+
   it('retries on network TypeError then succeeds', async () => {
     const { client, delayFn } = makeClientWithFakeDelay()
     mockFetch.mockRejectedValueOnce(new TypeError('fetch failed')).mockResolvedValueOnce(sparqlOk())

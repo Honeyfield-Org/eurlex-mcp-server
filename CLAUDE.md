@@ -154,8 +154,9 @@ Follow the schema → tool → client → registration chain:
 ### CellarClient internals
 
 - **Retry** (`withRetry`): retries on network errors (`TypeError`), timeouts
-  (`AbortError`/`TimeoutError`), HTTP 5xx, HTTP 202, and empty Cellar bodies
-  (`EmptyBodyError`) — **never** 4xx. Backoff delays `[500, 1500]ms`
+  (`AbortError`/`TimeoutError`), HTTP 5xx, HTTP 202, empty renditions and
+  invalid SPARQL JSON (`UnusableBodyError`). HTTP 4xx fails immediately.
+  Backoff delays are `[500, 1500]ms`
   (`RETRY_DELAYS_MS`, with `MAX_RETRIES` derived from its length).
   Each in-flight cache load has one retry budget. A reader joining during
   backoff shares only the remaining attempts. After a failed load, the next
@@ -349,7 +350,9 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   transposition, and case law. Always match exact CELEX/ECLI/ELI anchors
   directly as `"…"^^xsd:string` / `"…"^^xsd:anyURI` (or typed `VALUES`).
 - **Title search is substring, not tokenized full-text** — for "documents about
-  X" where X may not be in the title, use `eurlex_by_eurovoc`.
+  X" where X may not be in the title, use `eurlex_by_eurovoc`. For phrases,
+  check up to six distinct words before running the more expensive whitespace
+  normalization. Always match the entire normalized phrase in order.
 - **CELEX sectors this server touches**: `3` = secondary legislation,
   `5` = preparatory documents, `6` = case law, `7` = national transposition (NIM), `1` = treaties, `E` = EFTA documents. `eurlex_consolidated`
   requires a sector-3 CELEX; `eurlex_case_law` a sector-6; NIMs carry sector-7.
@@ -451,7 +454,10 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   For dotted judgment paragraphs require a sequence in the grounds. A quote
   between paragraphs or a reference in a correlation table is not a heading.
 - **Plain text** renders numeric powers such as the AI Act's `10^25` before
-  stripping inline markup. The outline and fetched pages use this same text.
+  stripping inline markup. In older opinions such as `62008CC0203`, omit a
+  duplicate superscript after a year when the adjacent footnote link repeats
+  its number.
+  The outline and fetched pages use this same text.
 - **General Court extracts** (`TJ` and `TO`) use `_EXT` in fetch and structure.
   Try that suffix only after a 404. Reuse the resolved CELEX for subsequent
   pages. Some original IDs also serve extracts with ECR markers or

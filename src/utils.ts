@@ -14,6 +14,12 @@ const TAG_STRIPPERS: RegExp[] = [
   /<style\b[^>]*>[\s\S]*?<\/style\b[^>]*>/gi,
 ];
 
+// Older opinions repeat the note after the year, as in 62008CC0203:
+// 2009<SUP>1</SUP>(<A HREF="#Footnote1" ...>1</A>). Elsewhere a real
+// exponent may happen to match the next footnote number.
+const DUPLICATE_YEAR_NOTE =
+  /(\b(?:19|20)\d{2}\s*<sup\b[^>]*>)\s*(\d+)\s*(?=<\/sup>\s*\(\s*<a\b[^>]*\shref=["']#Footnote\2["'][^>]*>\s*\2\s*<\/a>\s*\))/gi;
+
 // A superscript that holds nothing but a (signed) number. The callback in
 // markPowers decides whether the tag is a superscript and whether it is a power.
 const SUPERSCRIPT_NUMBER =
@@ -71,7 +77,7 @@ function stripMarkup(text: string): string {
 
 function stripTags(html: string): string {
   // Reserve CR for block boundaries so source newlines remain distinguishable.
-  const source = markPowers(html.replace(/\r\n?/g, '\n'));
+  const source = markPowers(html.replace(/\r\n?/g, '\n').replace(DUPLICATE_YEAR_NOTE, '$1'));
   let text = stripMarkup(source);
   // Fold source wraps only between text on both sides, after inline tags
   // are gone. Keep unmarked plain text and the blank lines around judgment

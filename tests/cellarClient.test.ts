@@ -601,15 +601,15 @@ describe('buildSparqlQuery() – whitespace variants (A10)', () => {
 
   it('WS4 – escapes quotes and backslashes in both token pre-filters and phrase match', () => {
     const sparql = client.buildSparqlQuery({
-      query: 'Regulation "test" \\ path',
+      query: 'Regulation "test" \\path',
       resource_type: 'any',
       language: 'ENG',
       limit: 10,
     })
 
-    expect(sparql).toContain('LCASE("Regulation \\"test\\" \\\\ path")')
-    const quoted = client.buildSparqlQuery({ ...base, query: '"test" a' })
-    expect(quoted).toContain('LCASE("\\"test\\"")')
+    expect(sparql).toContain('LCASE("Regulation \\"test\\" \\\\path")')
+    expect(sparql).toContain('CONTAINS(LCASE(STR(?title)), LCASE("\\"test\\""))')
+    expect(sparql).toContain('CONTAINS(LCASE(STR(?title)), LCASE("\\\\path"))')
   })
 
   it('WS5 – handles whitespace-only and boundary-whitespace queries cleanly', () => {
@@ -631,5 +631,31 @@ describe('buildSparqlQuery() – whitespace variants (A10)', () => {
     })
     expect(padded).toContain('CONTAINS(LCASE(STR(?title)), LCASE("ai"))')
     expect(padded).toContain('LCASE(" ai ")')
+  })
+
+  it.each([
+    { query: 'Regulation on batteries', tokens: ['batteries', 'Regulation'] },
+    { query: 'Implementing Regulation on drones', tokens: ['drones', 'Implementing', 'Regulation'] },
+  ])('WS6 – filters on topic words before normalizing titles for $query', ({ query, tokens }) => {
+    const sparql = client.buildSparqlQuery({ ...base, query, resource_type: 'any' })
+    const [guards, phrase] = sparql.split(' && CONTAINS(LCASE(REPLACE(STR(?title),')
+    for (const token of tokens) {
+      expect(guards).toContain(`CONTAINS(LCASE(STR(?title)), LCASE("${token}"))`)
+    }
+    expect(phrase).toContain(`LCASE("${query}")))`)
+  })
+
+  it('WS7 – checks repeated tokens once but keeps repetitions in the phrase', () => {
+    const sparql = client.buildSparqlQuery({ ...base, query: 'waste and waste water' })
+    expect(sparql.match(/LCASE\("waste"\)/g)).toHaveLength(1)
+    expect(sparql).toContain('LCASE("waste and waste water")')
+  })
+
+  it('WS8 – bounds the prefilters for long titles without truncating the phrase', () => {
+    const query = '1215/2012 of the European Parliament and of the Council on jurisdiction'
+    const sparql = client.buildSparqlQuery({ ...base, query })
+    expect(sparql.match(/CONTAINS\(LCASE\(STR\(\?title\)\)/g)).toHaveLength(6)
+    expect(sparql).toContain('LCASE("1215/2012")')
+    expect(sparql).toContain(`LCASE("${query}")`)
   })
 })
