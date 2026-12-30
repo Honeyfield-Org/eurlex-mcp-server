@@ -7,7 +7,7 @@ import { DEFAULT_LANGUAGE, LANGUAGE_ENUM } from '../languages.js';
 /**
  * Input schema for `eurlex_transposition`. Unlike caseLaw/consolidated, there
  * is no object-level invariant here — `celex_id` is a single required field —
- * so no superRefine/refined-schema is needed; `server.tool(schema.shape)`
+ * so no superRefine/refined-schema is needed; the registered schema
  * enforces every rule the handler relies on.
  */
 export const transpositionSchema = z
@@ -31,7 +31,7 @@ export const transpositionSchema = z
       .max(100)
       .default(20)
       .describe(
-        'Maximum number of measures to return (1–100). The response also reports total_found (the full count).',
+        'Maximum number of measures to return (1–100). total_found is the full count when known.',
       ),
   })
   .strict();
@@ -56,5 +56,8 @@ export const transpositionOutputSchema = z.object({
   total_found: z
     .number()
     .int()
-    .describe('Full number of matching measures; when > returned, `results` was truncated'),
+    .nullable()
+    .describe(
+      'Total matches, or null if unknown. If total_found exceeds returned, more measures exist.',
+    ),
 });

@@ -33,7 +33,7 @@ export function registerGuideTool(server: McpServer): void {
     {
       description:
         'Returns the EUR-Lex research guide as Markdown: how CELEX numbers are built (legislation and case law), resource types, the CDM ontology cheat sheet (prefixes and properties) needed to write eurlex_sparql queries, the search strategy, language codes, and known limitations. Call it before writing a SPARQL query. Takes no input and makes no network call.',
-      inputSchema: guideSchema.shape,
+      inputSchema: guideSchema,
       outputSchema: guideOutputSchema.shape,
       annotations: {
         title: 'Read the EUR-Lex research guide',

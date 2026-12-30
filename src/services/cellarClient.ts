@@ -18,7 +18,6 @@ import {
   EUROVOC_LABEL_CACHE_MAX_ENTRIES,
   CONSOLIDATED_CELEX_CACHE_TTL_MS,
   CONSOLIDATED_CELEX_CACHE_MAX_ENTRIES,
-  CONSOLIDATED_VERSIONS_LIMIT,
   CONSOLIDATION_TIME_ZONE,
   CASE_LAW_PROVISION_ROW_LIMIT,
   CASE_LAW_PROVISION_WORK_LIMIT,
@@ -30,6 +29,7 @@ import { DEFAULT_LANGUAGE, LANGUAGE_ISO_MAP } from '../languages.js';
 import type {
   SparqlQueryParams,
   SearchResult,
+  EurovocConcept,
   MetadataResult,
   JudgmentDetails,
   EffectDate,
@@ -48,8 +48,18 @@ import type {
 import { sortDedupSlice, stripHtml } from '../utils.js';
 
 import {
+  currentSignal,
+  requestSignal,
+  runOptionalQuery,
+  runWithSignal,
+  untilCancelled,
+  withCurrentSignal,
+} from './cancellation.js';
+import {
+  caseNumberCelexPattern,
+  caseNumberTitleQueries,
   caseNumberToCelexCandidates,
-  caseNumberTitleQuery,
+  matchesCaseNumber,
   parseCaseNumber,
 } from './caseNumber.js';
 import { parseNoticeEffectDates } from './cellarNotice.js';
@@ -112,7 +122,7 @@ interface MetadataSparqlResponse {
       doNotIndex?: SparqlBindingValue;
       dateDoc?: SparqlBindingValue;
       dateForces?: SparqlBindingValue;
-      dateEnd?: SparqlBindingValue;
+      dateEnds?: SparqlBindingValue;
       inForce?: SparqlBindingValue;
       dateTrans?: SparqlBindingValue;
       resType?: SparqlBindingValue;
@@ -240,6 +250,10 @@ function escapeRegexMetachars(input: string): string {
 const TITLE_HYPHENS = ['-', '\u2010', '\u2011'] as const;
 const TITLE_HYPHEN_REGEX = /[-\u2010\u2011]/g;
 
+const JOINED_JUDGMENT_NOTE =
+  'No judgment directly matched the case number and filters. The search for a joined judgment failed. ' +
+  'A judgment under another case number may be missing. Retry with type=JUDG.';
+
 /**
  * Returns the title-search variants of `query`: the input itself when it holds
  * no hyphen, otherwise one variant per character in TITLE_HYPHENS with every
@@ -345,7 +359,20 @@ export interface CellarClientOptions {
 }
 
 function itemMime(response: Response): string | undefined {
-  return response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  return response.headers?.get('content-type')?.split(';')[0].trim().toLowerCase();
+}
+
+function isTextRendition(mime: string | undefined): boolean {
+  return !mime || ['application/xhtml+xml', 'text/html', 'text/plain'].includes(mime);
+}
+
+// Keep plain-text conversion lazy for normal documents. Check the body rather
+// than a title in the head when Cellar returns an unfinished HTML skeleton.
+function hasRenditionContent(raw: string): boolean {
+  const start = /<body\b[^>]*>/i.exec(raw) ?? /<\/head\s*>/i.exec(raw);
+  const body = start ? raw.slice(start.index + start[0].length) : raw;
+  if (!/<(?:script|style)\b/i.test(body) && /(?:^|>)\s*[^\s<&]/.test(body)) return true;
+  return stripHtml(body).trim() !== '';
 }
 
 // Older extracts can be served under the original ID. Only use markers for
@@ -382,6 +409,12 @@ interface DocumentRendition {
   plain?: string;
 }
 
+/** One consolidated version of an act. `eli` is null when Cellar stores none. */
+interface ConsolidatedVersion {
+  celex: string;
+  eli: string | null;
+}
+
 export class CellarClient {
   private readonly retryDelayFn: (ms: number) => Promise<void>;
 
@@ -389,11 +422,11 @@ export class CellarClient {
   // Errors are never cached; a legitimate "not found" (null) result is.
   private readonly documentCache: TtlCache<DocumentRendition>;
   private readonly identifierCache: TtlCache<string | undefined>;
-  private readonly eurovocLabelCache: TtlCache<string | null>;
-  // Lists ALL consolidated CELEX IDs of an act (newest first), independent of
+  private readonly eurovocLabelCache: TtlCache<EurovocConcept | null>;
+  // Lists ALL consolidated versions of an act (newest first), independent of
   // today's date — which one applies today is decided on every read, so a
   // cached list never outlives a date change (issue #85).
-  private readonly consolidatedCelexCache: TtlCache<string[]>;
+  private readonly consolidatedVersionsCache: TtlCache<ConsolidatedVersion[]>;
   private readonly now: () => number;
   private readonly metadataCache: TtlCache<MetadataResult>;
   private readonly judgmentCache: TtlCache<JudgmentDetails>;
@@ -423,7 +456,7 @@ export class CellarClient {
       EUROVOC_LABEL_CACHE_TTL_MS,
       now,
     );
-    this.consolidatedCelexCache = new TtlCache(
+    this.consolidatedVersionsCache = new TtlCache(
       CONSOLIDATED_CELEX_CACHE_MAX_ENTRIES,
       CONSOLIDATED_CELEX_CACHE_TTL_MS,
       now,
@@ -436,17 +469,20 @@ export class CellarClient {
   /**
    * Runs `fn`, retrying on retryable failures (network errors, timeouts, HTTP 5xx)
    * with backoff delays from RETRY_DELAYS_MS. Never retries 4xx or other errors.
-   * Rethrows the last error once retries are exhausted.
+   * Rethrows the last error once retries are exhausted. Stops when the caller cancels.
    */
   private async withRetry<T>(fn: () => Promise<T>): Promise<T> {
+    const signal = currentSignal();
     for (let attempt = 0; ; attempt++) {
+      signal?.throwIfAborted();
       try {
         return await fn();
       } catch (error) {
+        signal?.throwIfAborted();
         if (attempt >= RETRY_DELAYS_MS.length || !isRetryableError(error)) {
           throw error;
         }
-        await this.retryDelayFn(RETRY_DELAYS_MS[attempt]);
+        await untilCancelled(this.retryDelayFn(RETRY_DELAYS_MS[attempt]));
       }
     }
   }
@@ -464,7 +500,7 @@ export class CellarClient {
             Accept: 'application/sparql-results+json',
           },
           body: sparql,
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          signal: requestSignal(),
         });
         if (!response.ok) {
           throw new HttpStatusError(`SPARQL endpoint error: ${response.status}`, response.status);
@@ -472,7 +508,7 @@ export class CellarClient {
         return (await response.json()) as T;
       });
     } catch (error) {
-      if (isTimeoutError(error)) {
+      if (isTimeoutError(error) && !currentSignal()?.aborted) {
         const seconds = Math.round(REQUEST_TIMEOUT_MS / 1000);
         const hint =
           queryKind === 'lookup'
@@ -494,7 +530,8 @@ export class CellarClient {
     // The Cellar 3-letter code IS the language-authority URI suffix
     // (.../authority/language/POL etc.), so no mapping is needed here.
     const lang = params.language;
-    const escaped = escapeSparqlString(params.query);
+    const normalizedQuery = params.query.replace(/\s+/g, ' ');
+    const escaped = escapeSparqlString(normalizedQuery);
 
     const whereLines: string[] = [];
 
@@ -530,8 +567,25 @@ export class CellarClient {
     // Date is OPTIONAL
     whereLines.push('    OPTIONAL { ?work cdm:work_date_document ?date . }');
 
-    // Search filter on title
-    whereLines.push(`    FILTER(CONTAINS(LCASE(STR(?title)), LCASE("${escaped}")))`);
+    // Keep single-word searches cheap. For phrases, narrow by one literal
+    // token before normalizing title whitespace (e.g. "No\u00A01215/2012").
+    // Prefer a number or a long word. The full phrase must still match.
+    if (!normalizedQuery.includes(' ')) {
+      whereLines.push(`    FILTER(CONTAINS(LCASE(STR(?title)), LCASE("${escaped}")))`);
+    } else {
+      const [token] = normalizedQuery
+        .trim()
+        .split(' ')
+        .sort((a, b) => Number(/\d/.test(b)) - Number(/\d/.test(a)) || b.length - a.length);
+      const prefilter = token
+        ? `CONTAINS(LCASE(STR(?title)), LCASE("${escapeSparqlString(token)}")) && `
+        : '';
+      // Alternation (not a [...] class) for multi-byte UTF-8 spaces so
+      // byte-oriented PCRE builds still match exact UTF-8 sequences.
+      const wsPattern = '([ \\\\t\\\\r\\\\n]|\u00A0|\u202F|\u2007|\u2009)+';
+      const title = `REPLACE(STR(?title), "${wsPattern}", " ")`;
+      whereLines.push(`    FILTER(${prefilter}CONTAINS(LCASE(${title}), LCASE("${escaped}")))`);
+    }
 
     // Date filters
     if (params.date_from) {
@@ -667,7 +721,7 @@ export class CellarClient {
           Accept: 'application/xhtml+xml, text/html',
           'Accept-Language': httpLang,
         },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: requestSignal(),
       };
       const response = await fetch(url, { ...options, method: 'GET', redirect: 'follow' });
       if (response.status !== 300) return this.readRendition(response);
@@ -694,7 +748,7 @@ export class CellarClient {
         const validType =
           choices?.kind === 'alternatives'
             ? mime === 'application/xhtml+xml'
-            : !mime || ['application/xhtml+xml', 'text/html', 'text/plain'].includes(mime);
+            : isTextRendition(mime);
         if ((item.status >= 300 && item.status < 500) || (item.status === 200 && !validType)) {
           // A missing part is not a missing CELEX. Leave 202 and 5xx to the retry policy.
           const name = part.slice(part.lastIndexOf('/') + 1);
@@ -739,10 +793,15 @@ export class CellarClient {
       throw new HttpStatusError(`Fetch error: ${response.status}`, response.status);
     }
 
+    const mime = itemMime(response);
+    if (response.status === 206 || !isTextRendition(mime)) {
+      throw new Error(
+        `Expected a complete text rendition. Received HTTP ${response.status} (${mime ?? 'unknown format'}).`,
+      );
+    }
+
     const body = await response.text();
-    // Never return an empty/whitespace-only body as a successful document: a 2xx
-    // with a blank body is Cellar mid-render (see EmptyBodyError). Retryable.
-    if (body.trim() === '') {
+    if (!hasRenditionContent(body)) {
       throw new EmptyBodyError(
         'Cellar returned an empty document body. The rendition may still be generating — retry in a few seconds.',
       );
@@ -805,7 +864,7 @@ export class CellarClient {
         method: 'GET',
         headers: { Accept: CELLAR_NOTICE_ACCEPT },
         redirect: 'follow',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: requestSignal(),
       });
 
       if (response.status === 404 || response.status === 406) return null;
@@ -868,8 +927,10 @@ export class CellarClient {
       'SELECT (SAMPLE(?titleRaw) AS ?title) (MIN(?dateDocRaw) AS ?dateDoc)',
       '  (SAMPLE(?doNotIndexRaw) AS ?doNotIndex)',
       '  (GROUP_CONCAT(DISTINCT STR(?dateForceRaw); separator="|||") AS ?dateForces)',
-      '  (MAX(?dateEndRaw) AS ?dateEnd) (SAMPLE(?inForceRaw) AS ?inForce)',
-      '  (MIN(?dateTransRaw) AS ?dateTrans) (SAMPLE(?resTypeRaw) AS ?resType)',
+      '  (GROUP_CONCAT(DISTINCT STR(?dateEndRaw); separator="|||") AS ?dateEnds)',
+      '  (SAMPLE(?inForceRaw) AS ?inForce)',
+      '  (GROUP_CONCAT(DISTINCT STR(?dateTransRaw); separator="|||") AS ?dateTrans)',
+      '  (SAMPLE(?resTypeRaw) AS ?resType)',
       '  (GROUP_CONCAT(DISTINCT ?authorName; separator="|||") AS ?authors)',
       '  (GROUP_CONCAT(DISTINCT ?evLabel; separator="|||") AS ?eurovoc)',
       '  (GROUP_CONCAT(DISTINCT ?dirCode; separator="|||") AS ?dirCodes)',
@@ -891,7 +952,7 @@ export class CellarClient {
       '  OPTIONAL { ?work cdm:resource_legal_date_entry-into-force ?dateForceRaw . }',
       '  OPTIONAL { ?work cdm:resource_legal_date_end-of-validity ?dateEndRaw . }',
       '  OPTIONAL { ?work cdm:resource_legal_in-force ?inForceRaw . }',
-      '  OPTIONAL { ?work cdm:resource_legal_date_transposition ?dateTransRaw . }',
+      '  OPTIONAL { ?work cdm:directive_date_transposition ?dateTransRaw . }',
       '  OPTIONAL {',
       '    ?work cdm:work_has_resource-type ?resTypeUri .',
       '    BIND(REPLACE(STR(?resTypeUri), "^.*/", "") AS ?resTypeRaw)',
@@ -975,6 +1036,9 @@ export class CellarClient {
       return value.split('|||').filter((s) => s !== '');
     };
 
+    const splitDistinctSorted = (value: string | undefined): string[] =>
+      [...new Set(splitConcat(value))].sort();
+
     // Empty/missing date strings become null (not ''); the caller can then treat
     // "unknown" distinctly from a real date.
     const normalizeDate = (value: string | undefined): string | null => {
@@ -982,16 +1046,24 @@ export class CellarClient {
     };
 
     // Cellar uses 9999-12-31 as an "open-ended / no end of validity" sentinel.
-    // Surfacing it as a real date is misleading, so collapse it (and empties) to null.
-    const dateEnd = binding.dateEnd?.value;
-    const dateEndNormalized = !dateEnd || dateEnd === '9999-12-31' ? null : dateEnd;
+    // An act can carry concrete provision-specific end dates alongside 9999-12-31
+    // (e.g. 32015L2366, 32009L0138): preserve all concrete dates in
+    // dates_end_of_validity, while keeping scalar date_end_of_validity null when
+    // the sentinel is present so we never imply full invalidity.
+    const rawEndDates = splitDistinctSorted(binding.dateEnds?.value);
+    const hasOpenEndedSentinel = rawEndDates.includes('9999-12-31');
+    const datesEndOfValidity = rawEndDates.filter((d) => d !== '9999-12-31');
+    const dateEndNormalized = hasOpenEndedSentinel ? null : (datesEndOfValidity.at(-1) ?? null);
+
+    const datesTransposition = splitDistinctSorted(binding.dateTrans?.value);
+    const dateTransposition = datesTransposition[0] ?? null;
 
     const dateDocument = normalizeDate(binding.dateDoc?.value);
     // All effect dates Cellar holds (entry into force AND application dates),
     // ascending. Their type is only known from the REST notice — see
     // effectDatesQuery(); here they are 'unknown' and the entry-into-force
     // date is picked heuristically.
-    const effectDates = splitConcat(binding.dateForces?.value).sort();
+    const effectDates = splitDistinctSorted(binding.dateForces?.value);
 
     const result: MetadataResult = {
       celex_id: celexId,
@@ -1001,8 +1073,10 @@ export class CellarClient {
       date_application: null,
       dates_effect: effectDates.map((date) => ({ date, type: 'unknown' as const, note: null })),
       date_end_of_validity: dateEndNormalized,
+      dates_end_of_validity: datesEndOfValidity,
       in_force: parseBoolean(binding.inForce?.value),
-      date_transposition: normalizeDate(binding.dateTrans?.value),
+      date_transposition: dateTransposition,
+      dates_transposition: datesTransposition,
       resource_type: binding.resType?.value ?? '',
       authors: splitConcat(binding.authors?.value),
       eurovoc_concepts: splitConcat(binding.eurovoc?.value),
@@ -1209,17 +1283,19 @@ export class CellarClient {
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
       'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
       '',
-      'SELECT DISTINCT ?celex ?title ?date ?resType ?rel WHERE {',
+      'SELECT ?celex ?rel (MIN(STR(?titleRaw)) AS ?title) (MAX(STR(?dateRaw)) AS ?date)',
+      '       (MIN(?typeRaw) AS ?resType) WHERE {',
       body,
       '  ?relWork cdm:resource_legal_id_celex ?celex .',
       '  ?relWork cdm:work_has_resource-type ?resTypeUri .',
-      '  BIND(REPLACE(STR(?resTypeUri), "^.*/", "") AS ?resType)',
+      '  BIND(REPLACE(STR(?resTypeUri), "^.*/", "") AS ?typeRaw)',
       `  ?relExpr cdm:expression_belongs_to_work ?relWork .`,
       `  ?relExpr cdm:expression_uses_language <http://publications.europa.eu/resource/authority/language/${lang}> .`,
-      '  ?relExpr cdm:expression_title ?title .',
-      '  OPTIONAL { ?relWork cdm:work_date_document ?date . }',
+      '  ?relExpr cdm:expression_title ?titleRaw .',
+      '  OPTIONAL { ?relWork cdm:work_date_document ?dateRaw . }',
       '}',
-      'ORDER BY DESC(?date)',
+      'GROUP BY ?celex ?rel',
+      'ORDER BY DESC(?date) ?celex ?rel',
       `LIMIT ${limit}`,
     ].join('\n');
   }
@@ -1234,23 +1310,30 @@ export class CellarClient {
     limit: number,
   ): Promise<CitationEntry[]> {
     const httpLang = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
-    const sparql = this.buildCitationsQuery(celexId, language, direction, limit);
+    // One extra distinct edge tells us whether this direction was truncated.
+    const sparql = this.buildCitationsQuery(celexId, language, direction, limit + 1);
     const data = await this.executeSparql<CitationsSparqlResponse>(sparql, 'lookup');
 
-    return data.results.bindings.map((b) => {
+    const seen = new Set<string>();
+    const entries: CitationEntry[] = [];
+    for (const b of data.results.bindings) {
       const rel = b.rel.value;
       if (!VALID_RELATIONSHIPS.has(rel as CitationEntry['relationship'])) {
         throw new Error(`Unexpected relationship value from SPARQL: ${rel}`);
       }
-      return {
+      const key = `${b.celex.value}:${rel}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({
         celex: b.celex.value,
         title: b.title.value,
         date: b.date?.value ?? '',
         type: b.resType.value,
         relationship: rel as CitationEntry['relationship'],
         eurlex_url: `${EURLEX_BASE}/${httpLang}/TXT/?uri=CELEX:${b.celex.value}`,
-      };
-    });
+      });
+    }
+    return entries;
   }
 
   /**
@@ -1268,16 +1351,24 @@ export class CellarClient {
     limit: number,
   ): Promise<CitationsResult> {
     let citations: CitationEntry[];
+    const truncated: CitationsResult['truncated'] = { cites: null, cited_by: null };
 
     if (direction === 'both') {
+      const outgoing = Math.ceil(limit / 2);
+      const incoming = Math.floor(limit / 2);
       const [citesEntries, citedByEntries] = await Promise.all([
-        this.fetchCitationEntries(celexId, language, 'cites', Math.ceil(limit / 2)),
-        this.fetchCitationEntries(celexId, language, 'cited_by', Math.floor(limit / 2)),
+        this.fetchCitationEntries(celexId, language, 'cites', outgoing),
+        this.fetchCitationEntries(celexId, language, 'cited_by', Math.max(1, incoming)),
       ]);
-      // cites-side first, then cited_by-side
-      citations = [...citesEntries, ...citedByEntries];
+      // With a single slot, prefer cites but avoid a false empty response.
+      const takeIncoming = limit === 1 && citesEntries.length === 0 ? 1 : incoming;
+      citations = [...citesEntries.slice(0, outgoing), ...citedByEntries.slice(0, takeIncoming)];
+      truncated.cites = citesEntries.length > outgoing;
+      truncated.cited_by = citedByEntries.length > takeIncoming;
     } else {
-      citations = await this.fetchCitationEntries(celexId, language, direction, limit);
+      const entries = await this.fetchCitationEntries(celexId, language, direction, limit);
+      citations = entries.slice(0, limit);
+      truncated[direction] = entries.length > limit;
     }
 
     // counts classify by relationship, so they stay correct for every direction.
@@ -1288,6 +1379,7 @@ export class CellarClient {
       citations,
       total: citations.length,
       counts: { cites, cited_by: citations.length - cites },
+      truncated,
     };
   }
 
@@ -1470,10 +1562,16 @@ export class CellarClient {
     // different hyphen characters across titles, so a query holding a hyphen
     // matches any of them (issue #87): an OR of literal CONTAINS, no regex.
     // Skipped when candidateCelexes already resolved the case number (#97).
+    const parsedCase = params.query ? parseCaseNumber(params.query) : null;
     if (params.query && !hasCelexCandidates) {
-      const clauses = hyphenVariants(caseNumberTitleQuery(params.query)).map(
-        (variant) => `CONTAINS(LCASE(STR(?title)), LCASE("${escapeSparqlString(variant)}"))`,
-      );
+      const clauses = caseNumberTitleQueries(params.query)
+        .flatMap(hyphenVariants)
+        .map((variant) => `CONTAINS(LCASE(STR(?title)), LCASE("${escapeSparqlString(variant)}"))`);
+      // Next to another anchor the CELEX can confirm the case number as well.
+      // Never add this to the broad title scan: it would test every CELEX.
+      if (parsedCase && (params.celex_id || params.ecli || params.related_celex)) {
+        clauses.push(`REGEX(STR(?celex), "${caseNumberCelexPattern(parsedCase)}")`);
+      }
       whereLines.push(`    FILTER(${clauses.join(' || ')})`);
     }
 
@@ -1507,7 +1605,9 @@ export class CellarClient {
     const hasNarrowAnchor = Boolean(
       params.celex_id || params.ecli || params.related_celex || hasCelexCandidates,
     );
-    const oversampledLimit = Math.min(params.limit * 3, 150);
+    // A case number has few rows, but some are other cases ("26/64" for "6/64")
+    // that caseLawQuery drops afterwards. Do not let them use up a small limit.
+    const oversampledLimit = parsedCase ? 150 : Math.min(params.limit * 3, 150);
 
     if (provision) {
       // All rows, no ORDER BY: caseLawQuery aggregates per ruling and ranks.
@@ -1558,13 +1658,20 @@ export class CellarClient {
    * scan only when that returns zero rows (e.g. a later number in a joined
    * case, or a pending case with only an INFO_JUDICIAL notice). Errors from the
    * fast-path propagate without falling back.
+   *
+   * A later number in a joined case can also have its own opinion or order
+   * (62005CC0415), while the judgment is filed under the lead case
+   * (62005CJ0402). With type=any, direct hits without a judgment therefore
+   * trigger a title scan for judgments. If that fails, the direct hits are
+   * returned with a `note`.
    */
   async caseLawQuery(params: CaseLawQueryParams): Promise<CaseLawResult> {
     const hasOtherAnchor = Boolean(params.celex_id || params.ecli || params.related_celex);
-    const parsedCase = !hasOtherAnchor && params.query ? parseCaseNumber(params.query) : null;
+    const parsedCase = params.query ? parseCaseNumber(params.query) : null;
 
     let data: CaseLawSparqlResponse | undefined;
-    if (parsedCase) {
+    let note: string | undefined;
+    if (parsedCase && !hasOtherAnchor) {
       const candidates = caseNumberToCelexCandidates(parsedCase, {
         court: params.court,
         type: params.type,
@@ -1574,8 +1681,14 @@ export class CellarClient {
       }
       const fastSparql = this.buildCaseLawQuery(params, candidates);
       const fastData = await this.executeSparql<CaseLawSparqlResponse>(fastSparql, 'lookup');
-      if (fastData.results.bindings.length > 0) {
+      const direct = fastData.results.bindings;
+      if (direct.length > 0) {
         data = fastData;
+        if (params.type === 'any' && !direct.some((b) => /^6\d{4}[CTF]J/.test(b.celex.value))) {
+          const joined = await this.findJoinedJudgments(params);
+          if (joined) data = { results: { bindings: [...direct, ...joined] } };
+          else note = JOINED_JUDGMENT_NOTE;
+        }
       }
     }
 
@@ -1587,7 +1700,14 @@ export class CellarClient {
 
     const httpLang = LANGUAGE_ISO_MAP[params.language] ?? DEFAULT_ISO;
 
-    const entries: CaseLawEntry[] = data.results.bindings.map((b) => ({
+    // CONTAINS also finds the number inside a longer one, so check its boundaries.
+    const bindings = parsedCase
+      ? data.results.bindings.filter((b) =>
+          matchesCaseNumber(parsedCase, { celex: b.celex.value, title: b.title.value }),
+        )
+      : data.results.bindings;
+
+    const entries: CaseLawEntry[] = bindings.map((b) => ({
       celex: b.celex.value,
       ecli: b.ecli?.value ?? '',
       title: b.title.value,
@@ -1597,7 +1717,7 @@ export class CellarClient {
     }));
 
     if (params.provision) {
-      const ranked = rankProvisionMatches(entries, data.results.bindings);
+      const ranked = rankProvisionMatches(entries, bindings);
       // Either cap reached BEFORE date filtering: the match list may be
       // incomplete even if fewer rulings remain inside the date window (#107).
       const truncated =
@@ -1628,7 +1748,28 @@ export class CellarClient {
     }
 
     const limited = sortDedupSlice(entries, params.limit);
-    return { results: limited, total: limited.length };
+    return { results: limited, total: limited.length, ...(note ? { note } : {}) };
+  }
+
+  /**
+   * Judgments whose title names the case number, or null if the lookup failed.
+   * All attempts share one request timeout, because MCP clients give up after 60s
+   * and would then lose the direct hits too.
+   */
+  private async findJoinedJudgments(
+    params: CaseLawQueryParams,
+  ): Promise<CaseLawSparqlResponse['results']['bindings'] | null> {
+    const sparql = this.buildCaseLawQuery({ ...params, type: 'JUDG' });
+    try {
+      const data = await runWithSignal(
+        withCurrentSignal(AbortSignal.timeout(REQUEST_TIMEOUT_MS)),
+        () => this.executeSparql<CaseLawSparqlResponse>(sparql),
+      );
+      return data.results.bindings;
+    } catch {
+      currentSignal()?.throwIfAborted();
+      return null;
+    }
   }
 
   /**
@@ -1734,24 +1875,23 @@ export class CellarClient {
    * (falling back to the raw alpha-3 for non-member-state codes such as "GBR"
    * on pre-Brexit directives).
    *
-   * The count query is best-effort (`Promise.allSettled`, not `Promise.all`):
-   * a slow/failing COUNT must not discard an otherwise-valid page of results,
-   * so on count failure `total_found` falls back to the number of returned
-   * entries instead of the call throwing. The page query itself stays fatal.
+   * The optional count cannot delay a ready page beyond the time budget.
+   * If it fails or contradicts the page, return null for total_found.
    */
   async transpositionQuery(params: TranspositionQueryParams): Promise<TranspositionResult> {
-    const [dataResult, countResult] = await Promise.allSettled([
-      this.executeSparql<TranspositionSparqlResponse>(
-        this.buildTranspositionQuery(params),
-        'lookup',
-      ),
-      this.executeSparql<CountSparqlResponse>(this.buildTranspositionCountQuery(params), 'lookup'),
+    const page = this.executeSparql<TranspositionSparqlResponse>(
+      this.buildTranspositionQuery(params),
+      'lookup',
+    );
+    const [data, countResult] = await Promise.all([
+      page,
+      runOptionalQuery(page, () =>
+        this.executeSparql<CountSparqlResponse>(
+          this.buildTranspositionCountQuery(params),
+          'lookup',
+        ),
+      ).catch(() => null),
     ]);
-
-    if (dataResult.status === 'rejected') {
-      throw dataResult.reason;
-    }
-    const data = dataResult.value;
 
     const httpLang = LANGUAGE_ISO_MAP[params.language] ?? DEFAULT_ISO;
 
@@ -1771,11 +1911,16 @@ export class CellarClient {
     // guarantees one row per CELEX and a stable date-desc order.
     const results = sortDedupSlice(entries, params.limit);
 
-    // Best-effort fallback: count failed → report exactly what we returned.
+    // Both queries must agree on the minimum count and on an exhausted page.
+    const rows = countResult?.results?.bindings;
+    const raw = rows?.length === 1 ? rows[0]?.n?.value : undefined;
+    const count = raw && /^\d+$/.test(raw) ? Number(raw) : NaN;
     const total_found =
-      countResult.status === 'fulfilled'
-        ? Number(countResult.value.results.bindings[0]?.n?.value ?? results.length)
-        : results.length;
+      Number.isSafeInteger(count) &&
+      count >= results.length &&
+      (entries.length >= params.limit || count === results.length)
+        ? count
+        : null;
 
     return {
       celex_id: params.celex_id,
@@ -1866,7 +2011,7 @@ export class CellarClient {
           'Accept-Language': httpLang,
         },
         redirect: 'follow',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: requestSignal(),
       });
 
       if (response.status === 404 || response.status === 406) {
@@ -1876,59 +2021,98 @@ export class CellarClient {
           response.status,
         );
       }
-      if (!response.ok) {
-        throw new HttpStatusError(`Fetch error: ${response.status}`, response.status);
-      }
-      return response.text();
+      return this.readRendition(response);
     });
   }
 
-  /**
-   * Resolves a EuroVoc label to its concept URI via a lightweight SPARQL query.
-   * Returns null if no matching concept is found in any official EU language.
-   *
-   * Prefer an indexed exact match, then the best request-language substring,
-   * then a substring in any language. Cache only the final outcome.
-   */
   async resolveEurovocLabel(label: string, language: string): Promise<string | null> {
-    const cacheKey = `${label.toLowerCase()}|${language}`;
-    return this.eurovocLabelCache.getOrLoad(cacheKey, () => this.loadEurovocLabel(label, language));
+    return (await this.resolveEurovocConcept(label, language))?.uri ?? null;
   }
 
-  private async loadEurovocLabel(label: string, language: string): Promise<string | null> {
-    const escaped = escapeSparqlString(label);
-    const langLower = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
+  async resolveEurovocConcept(input: string, language: string): Promise<EurovocConcept | null> {
+    const label = input.trim();
+    const uri = eurovocUri(label);
+    const key = `${uri ?? label.toLowerCase()}|${language}`;
+    const concept = await this.eurovocLabelCache.getOrLoad(key, async () => {
+      const lang = LANGUAGE_ISO_MAP[language] ?? DEFAULT_ISO;
+      if (!uri) return this.loadEurovocLabel(label, lang);
 
-    const runQuery = async (mode: 'exact' | 'local' | 'all'): Promise<string | null> => {
-      // The exact language-tagged literal can use the predicate/object index.
-      // Keep substring and cross-language matches on a miss, including labels
-      // whose canonical capitalization differs from the caller's.
+      const query = [
+        'PREFIX skos: <http://www.w3.org/2004/02/skos/core#>',
+        'SELECT ?label WHERE {',
+        `  <${uri}> skos:prefLabel ?label .`,
+        `  FILTER(LANG(?label) = "${lang}")`,
+        '} LIMIT 1',
+      ].join('\n');
+      const data = await this.executeSparql<{
+        results: { bindings: { label: SparqlBindingValue }[] };
+      }>(query);
+      return { uri, label: data.results.bindings[0]?.label.value ?? null, match: 'uri' };
+    });
+    return concept && { ...concept };
+  }
+
+  private async loadEurovocLabel(label: string, lang: string): Promise<EurovocConcept | null> {
+    const escaped = escapeSparqlString(label);
+    const equality = `LCASE(STR(?label)) = LCASE("${escaped}")`;
+    const filter =
+      label.length <= 3 ? equality : `CONTAINS(LCASE(STR(?label)), LCASE("${escaped}"))`;
+
+    // Rank labels within each concept before limiting to two distinct URIs.
+    // MIN selects an exact spelling (prefix 0) ahead of partial matches (1).
+    // For example, 2515 has both "Regionalpolitik" and "regionalpolitik".
+    const rankedLabel = `CONCAT(IF(${equality}, "0", "1"), STR(?label))`;
+
+    // Keep the indexed literal lookup first. On a miss, also match differences
+    // in capitalization. Never expand short labels like "AI" into "AIDS".
+    for (const mode of ['exact', 'local', 'all']) {
       const exact = mode === 'exact';
       const query = [
         'PREFIX skos: <http://www.w3.org/2004/02/skos/core#>',
-        'SELECT ?concept WHERE {',
-        // Scope substring lookups to EuroVoc rather than all SKOS vocabularies.
+        exact
+          ? 'SELECT DISTINCT ?concept WHERE {'
+          : `SELECT ?concept (SUBSTR(MIN(${rankedLabel}), 2) AS ?name) WHERE {`,
         '  ?concept a <http://eurovoc.europa.eu/schema#ThesaurusConcept> .',
         exact
-          ? `  ?concept skos:prefLabel "${escaped}"@${langLower} .`
+          ? `  ?concept skos:prefLabel "${escaped}"@${lang} .`
           : '  ?concept skos:prefLabel ?label .',
         '  FILTER(STRSTARTS(STR(?concept), "http://eurovoc.europa.eu/"))',
-        mode === 'local' ? `  FILTER(LANG(?label) = "${langLower}")` : '',
-        exact ? '' : `  FILTER(CONTAINS(LCASE(STR(?label)), LCASE("${escaped}")))`,
+        mode === 'local' ? `  FILTER(LANG(?label) = "${lang}")` : '',
+        exact ? '' : `  FILTER(${filter})`,
         '}',
-        exact ? '' : `ORDER BY DESC(LCASE(STR(?label)) = LCASE("${escaped}")) STRLEN(STR(?label))`,
-        'LIMIT 1',
+        exact ? '' : 'GROUP BY ?concept',
+        exact ? '' : `ORDER BY DESC(MAX(IF(${equality}, 1, 0))) ?concept`,
+        'LIMIT 2',
       ]
         .filter(Boolean)
         .join('\n');
 
       const data = await this.executeSparql<{
-        results: { bindings: { concept: { value: string } }[] };
+        results: { bindings: { concept: SparqlBindingValue; name?: SparqlBindingValue }[] };
       }>(query);
-      return data.results.bindings[0]?.concept.value ?? null;
-    };
+      const [first, second] = data.results.bindings;
+      if (!first) continue;
 
-    return (await runQuery('exact')) ?? (await runQuery('local')) ?? runQuery('all');
+      // Two candidates suffice to detect a tie. A complete label outranks
+      // partial matches, but the shortest partial match is not a safe default.
+      const name = exact ? label : first.name?.value;
+      if (!name) return null;
+      const full = name.toLowerCase() === label.toLowerCase();
+      if (!full && label.length <= 3) return null;
+      if (
+        second &&
+        (!full || !second.name || second.name.value.toLowerCase() === label.toLowerCase())
+      ) {
+        return null;
+      }
+      const match = full ? 'exact' : 'substring';
+      return {
+        uri: first.concept.value,
+        label: name,
+        match: mode === 'all' ? `cross_language_${match}` : match,
+      };
+    }
+    return null;
   }
 
   /**
@@ -2116,18 +2300,24 @@ export class CellarClient {
    * consolidated version") is cached too.
    */
   async listConsolidatedCelexes(docType: string, year: number, number: number): Promise<string[]> {
-    const cacheKey = `${docType}/${year}/${number}`;
-    const versions = await this.consolidatedCelexCache.getOrLoad(cacheKey, () =>
-      this.loadConsolidatedCelexes(docType, year, number),
-    );
-    return [...versions];
+    return (await this.consolidatedVersions(docType, year, number)).map(({ celex }) => celex);
   }
 
-  private async loadConsolidatedCelexes(
+  private consolidatedVersions(
     docType: string,
     year: number,
     number: number,
-  ): Promise<string[]> {
+  ): Promise<readonly ConsolidatedVersion[]> {
+    return this.consolidatedVersionsCache.getOrLoad(`${docType}/${year}/${number}`, () =>
+      this.loadConsolidatedVersions(docType, year, number),
+    );
+  }
+
+  private async loadConsolidatedVersions(
+    docType: string,
+    year: number,
+    number: number,
+  ): Promise<ConsolidatedVersion[]> {
     const typeLetter = CellarClient.DOC_TYPE_CELEX_MAP[docType] ?? 'R';
     const paddedNumber = String(number).padStart(4, '0');
     const baseCelex = `3${year}${typeLetter}${paddedNumber}`;
@@ -2141,35 +2331,44 @@ export class CellarClient {
     // (e.g. AI Act → 02018R1139-…), so the STRSTARTS filter keeps this act's
     // own versions. year/typeLetter/number are Zod-validated numbers/enums
     // (not user-controlled free text), so no escaping is required.
+    // The path is transitive (+) because some versions link only to an earlier
+    // version, not to the act (live 2026-12-30: 02002R0881-20180827 and three
+    // more; 304 versions across Cellar).
+    // No LIMIT: the anchor bounds the result (largest history 157 versions), and
+    // a cut-off list would pick or report a wrong earliest version.
     const sparql = [
       'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
       'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
       // No SELECT DISTINCT (it slowed the old REGEX scan); duplicates are
       // collapsed client-side below.
-      `SELECT ?celex WHERE {`,
+      `SELECT ?celex ?eli WHERE {`,
       `  ?base cdm:resource_legal_id_celex "${baseCelex}"^^xsd:string .`,
-      `  ?cons cdm:act_consolidated_consolidates_resource_legal ?base .`,
+      `  ?cons cdm:act_consolidated_consolidates_resource_legal+ ?base .`,
       `  ?cons cdm:resource_legal_id_celex ?celex .`,
       `  FILTER(STRSTARTS(STR(?celex), "${celexBody}"))`,
+      `  OPTIONAL { ?cons cdm:resource_legal_eli ?eli . }`,
       `}`,
       // Invariant: the "-YYYYMMDD" suffix sorts lexicographically, so DESC
       // order is newest consolidation first (a bare body sorts last).
       `ORDER BY DESC(?celex)`,
-      `LIMIT ${CONSOLIDATED_VERSIONS_LIMIT}`,
     ].join('\n');
 
     const data = await this.executeSparql<{
-      results: { bindings: { celex: { value: string } }[] };
+      results: { bindings: { celex: { value: string }; eli?: { value: string } }[] };
     }>(sparql, 'lookup');
     // STRSTARTS alone would also admit a longer document number (0679 →
     // 06791): keep only the bare body or the body plus a "-YYYYMMDD" date.
     // Dedup and re-sort client-side so the newest-first invariant does not
     // depend on the endpoint honouring ORDER BY.
     const ownVersion = new RegExp(`^${celexBody}(-\\d{8})?$`);
-    const result = [...new Set(data.results.bindings.map((binding) => binding.celex.value))]
-      .filter((celex) => ownVersion.test(celex))
-      .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
-    return result;
+    const eliByCelex = new Map<string, string | null>();
+    for (const { celex, eli } of data.results.bindings) {
+      if (!ownVersion.test(celex.value)) continue;
+      eliByCelex.set(celex.value, eliByCelex.get(celex.value) ?? eli?.value ?? null);
+    }
+    return [...eliByCelex]
+      .map(([celex, eli]) => ({ celex, eli }))
+      .sort((a, b) => (a.celex < b.celex ? 1 : a.celex > b.celex ? -1 : 0));
   }
 
   /**
@@ -2250,7 +2449,7 @@ export class CellarClient {
     format: 'plain' | 'xhtml' = 'xhtml',
   ): Promise<{
     content: string;
-    eliUrl: string;
+    eliUrl: string | null;
     consolidatedCelex: string;
     upcomingConsolidatedCelex: string | null;
     asOf: string;
@@ -2303,13 +2502,10 @@ export class CellarClient {
       notAcceptableError: `Consolidated document ${consolidatedCelex} is not available in XHTML format. Older documents may only exist as PDF on EUR-Lex.`,
     });
 
-    // Each consolidated version has its own ELI: the act's ELI plus the
-    // version date (probed 2026-12-04: ".../dir/2015/2366/2025-01-17" and
-    // ".../reg/2016/679/2016-05-04" resolve to their consolidated CELEX). An
-    // undated bare CELEX keeps the act's ELI.
-    const actEli = `http://data.europa.eu/eli/${docType}/${year}/${number}`;
-    const versionStamp = consolidatedCelexStamp(consolidatedCelex);
-    const eliUrl = versionStamp ? `${actEli}/${stampToIsoDate(versionStamp)}` : actEli;
+    // The ELI type cannot be derived from the CELEX: "R" covers reg, reg_impl
+    // and reg_del. Return the stored ELI, or null rather than a guess.
+    const versions = await this.consolidatedVersions(docType, year, number);
+    const eliUrl = versions.find(({ celex }) => celex === consolidatedCelex)?.eli ?? null;
     return { content, eliUrl, consolidatedCelex, upcomingConsolidatedCelex, asOf };
   }
 }

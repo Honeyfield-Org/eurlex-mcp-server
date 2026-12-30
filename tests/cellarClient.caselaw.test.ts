@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { caseLawOutputSchema } from '../src/schemas/caseLawSchema.js'
+import { runWithSignal } from '../src/services/cancellation.js'
 import { CellarClient, hyphenVariants } from '../src/services/cellarClient.js'
 import type { CaseLawQueryParams } from '../src/types.js'
 
@@ -958,5 +960,248 @@ describe('case-number CELEX fast-path (#97)', () => {
     const [, opt] = mockFetch.mock.calls[0] as [string, RequestInit]
     expect(opt.body).not.toContain('VALUES ?celex')
     expect(opt.body).toContain('CONTAINS(LCASE(STR(?title)), LCASE("Schrems"))')
+  })
+})
+
+describe('joined judgments behind a direct opinion or order (A02)', () => {
+  const client = new CellarClient({ retryDelayFn: async () => {} })
+
+  type Row = [celex: string, type: string, date: string, title: string]
+  function mockRows(...rows: Row[]) {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        results: {
+          bindings: rows.map(([celex, type, date, title]) => ({
+            celex: { type: 'literal', value: celex },
+            title: { type: 'literal', value: title },
+            date: { type: 'literal', value: date },
+            resType: { type: 'literal', value: type },
+          })),
+        },
+      }),
+    })
+  }
+  const body = (call: number) => (mockFetch.mock.calls[call] as [string, RequestInit])[1].body as string
+
+  const opinion: Row = ['62005CC0415', 'OPIN_AG', '2008-01-23', 'Opinion. # Case C-415/05 P.']
+  const kadi: Row = [
+    '62005CJ0402',
+    'JUDG',
+    '2008-09-03',
+    'Judgment. # Joined cases C-402/05 P and C-415/05 P.',
+  ]
+
+  it('CL-J1 – adds the joined judgment when only an opinion carries the number', async () => {
+    mockRows(opinion)
+    mockRows(kadi)
+
+    const result = await client.caseLawQuery(params({ query: 'C-415/05 P' }))
+
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(body(1)).toContain('resource-type/JUDG>')
+    expect(body(1)).toContain('LCASE("C-415/05 P")')
+    expect(body(1)).not.toContain('VALUES ?celex')
+    expect(result.results.map((r) => r.celex)).toEqual(['62005CJ0402', '62005CC0415'])
+    expect(result.note).toBeUndefined()
+  })
+
+  it('CL-J2 – adds the joined judgment when only an order carries the number', async () => {
+    mockRows(['62004CO0318', 'ORDER', '2005-03-17', 'Order. # Case C-318/04.'])
+    mockRows([
+      '62004CJ0317',
+      'JUDG',
+      '2006-05-30',
+      'Judgment. # Joined cases C-317/04 and C-318/04.',
+    ])
+
+    const result = await client.caseLawQuery(params({ query: 'C-318/04' }))
+
+    expect(result.results.map((r) => r.celex)).toEqual(['62004CJ0317', '62004CO0318'])
+  })
+
+  it('CL-J3 – merges by CELEX before applying the limit', async () => {
+    mockRows(opinion)
+    mockRows(kadi, kadi)
+
+    const result = await client.caseLawQuery(params({ query: 'C-415/05 P', limit: 1 }))
+
+    expect(result.results.map((r) => r.celex)).toEqual(['62005CJ0402'])
+    expect(result.total).toBe(1)
+  })
+
+  it('CL-J4 – a small limit does not truncate the SPARQL rows of a case number', async () => {
+    // limit * 3 rows could all be orders or neighbouring numbers.
+    mockRows()
+    mockRows()
+    await client.caseLawQuery(params({ query: '6/64', limit: 1 }))
+    expect(body(0)).toMatch(/LIMIT 150$/)
+    expect(body(1)).toMatch(/LIMIT 150$/)
+  })
+
+  it.each(['ORDER', 'OPIN_AG'])('CL-J5 – type=%s does not look for a judgment', async (type) => {
+    mockRows(['62005CC0415', type, '2008-01-23', 'Case C-415/05 P.'])
+    await client.caseLawQuery(params({ query: 'C-415/05 P', type }))
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  const hang = (_url: string, init: RequestInit) =>
+    new Promise((_resolve, reject) => {
+      init.signal!.addEventListener('abort', () => reject(init.signal!.reason as Error))
+    })
+
+  it('CL-J6 – a failing joined lookup keeps the direct hits with a note', async () => {
+    mockRows(opinion)
+    mockFetch.mockResolvedValue({ ok: false, status: 503 })
+
+    const result = await client.caseLawQuery(params({ query: 'C-415/05 P' }))
+
+    expect(result.results.map((r) => r.celex)).toEqual(['62005CC0415'])
+    expect(result.note).toMatch(/joined judgment/i)
+    expect(result.note).toContain('type=JUDG')
+    expect(caseLawOutputSchema.parse(result).note).toBe(result.note)
+  })
+
+  it('CL-J6d – a date filter can exclude a judgment filed under the same number', async () => {
+    mockRows(['62012CC0131', 'OPIN_AG', '2013-06-25', 'Opinion. # Case C-131/12.'])
+    mockFetch.mockResolvedValue({ ok: false, status: 503 })
+
+    const result = await client.caseLawQuery(
+      params({ query: 'C-131/12', type: 'any', date_to: '2013-12-31' }),
+    )
+
+    expect(result.results.map((r) => r.celex)).toEqual(['62012CC0131'])
+    expect(result.note).not.toMatch(/no judgment is filed/i)
+    expect(result.note).toMatch(/filter|match|results|returned/i)
+  })
+
+  it('CL-J6b – a timeout ends the joined lookup without further attempts', async () => {
+    // Three 30 s attempts would outlast the MCP client's 60 s limit.
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    try {
+      mockRows(opinion)
+      mockFetch.mockImplementation(hang)
+      const pending = client.caseLawQuery(params({ query: 'C-415/05 P' }))
+      await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2))
+      deadline.abort(new DOMException('slow', 'TimeoutError'))
+
+      const result = await pending
+      expect(result.results.map((r) => r.celex)).toEqual(['62005CC0415'])
+      expect(result.note).toMatch(/joined judgment/i)
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
+  it('CL-J6c – cancellation by the caller is not reported as a partial result', async () => {
+    const caller = new AbortController()
+    mockRows(opinion)
+    mockFetch.mockImplementation(hang)
+    const pending = runWithSignal(caller.signal, () =>
+      client.caseLawQuery(params({ query: 'C-415/05 P' })),
+    )
+    await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2))
+    caller.abort(new Error('cancelled'))
+    await expect(pending).rejects.toThrow('cancelled')
+  })
+
+  it('CL-J7 – drops titles that hold the number only as part of a longer one', async () => {
+    mockRows()
+    mockRows(
+      ['61964CJ0026', 'JUDG', '1965-01-01', 'Judgment. # Case 26-64.'],
+      ['61964CJ0005', 'JUDG', '1965-01-02', 'Judgment. # Joined cases 5 and 6-64.'],
+      ['61964CJ0007', 'JUDG', '1965-01-03', 'Judgment. # Case 6/641.'],
+    )
+
+    const result = await client.caseLawQuery(params({ query: '6/64' }))
+
+    expect(result.results.map((r) => r.celex)).toEqual(['61964CJ0005'])
+  })
+})
+
+describe('case number combined with another anchor (A13)', () => {
+  const client = new CellarClient()
+  const costa = {
+    celex: { type: 'literal', value: '61964CJ0006' },
+    ecli: { type: 'literal', value: 'ECLI:EU:C:1964:66' },
+    title: { type: 'literal', value: 'Flaminio Costa v E.N.E.L. # Case 6-64.' },
+    date: { type: 'literal', value: '1964-07-15' },
+    resType: { type: 'literal', value: 'JUDG' },
+  }
+  const mockCosta = (overrides = {}) =>
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ results: { bindings: [{ ...costa, ...overrides }] } }),
+    })
+
+  it.each([{ celex_id: '61964CJ0006' }, { ecli: 'ECLI:EU:C:1964:66' }])(
+    'CL-A1 – 6/64 with %o also matches the hyphenated title and the CELEX',
+    async (anchor) => {
+      mockCosta()
+      const result = await client.caseLawQuery(params({ query: '6/64', ...anchor }))
+
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      const body = mockFetch.mock.calls[0][1].body as string
+      expect(body).toContain('LCASE("6/64")')
+      expect(body).toContain('LCASE("6-64")')
+      expect(body).toContain('REGEX(STR(?celex), "^61964C[A-Z]0006")')
+      expect(result.results.map((r) => r.celex)).toEqual(['61964CJ0006'])
+    },
+  )
+
+  it('CL-A2 – accepts the CELEX when the title lacks the number', async () => {
+    mockCosta({ title: { type: 'literal', value: 'Costa v E.N.E.L.' } })
+    const result = await client.caseLawQuery(params({ query: '6/64', celex_id: '61964CJ0006' }))
+    expect(result.total).toBe(1)
+  })
+
+  it.each(['26/64', '4/64', 'T-6/64'])('CL-A3 – contradicting number %s yields nothing', async (query) => {
+    mockCosta()
+    const result = await client.caseLawQuery(params({ query, celex_id: '61964CJ0006' }))
+    expect(result).toEqual({ results: [], total: 0 })
+  })
+
+  it('CL-A4 – a shorter number inside the title does not count as a match', async () => {
+    mockCosta({
+      celex: { type: 'literal', value: '61964CJ0026' },
+      title: { type: 'literal', value: 'Case 26-64.' },
+    })
+    const result = await client.caseLawQuery(params({ query: '6/64', celex_id: '61964CJ0026' }))
+    expect(result.total).toBe(0)
+  })
+
+  it('CL-A5 – a joined number still matches the lead judgment by title', async () => {
+    mockCosta({
+      celex: { type: 'literal', value: '62005CJ0402' },
+      title: { type: 'literal', value: 'Joined cases C‑402/05 P and C‑415/05 P.' },
+    })
+    const result = await client.caseLawQuery(params({ query: 'C-415/05 P', celex_id: '62005CJ0402' }))
+    expect(result.total).toBe(1)
+  })
+
+  it('CL-A6 – the broad title scan carries no CELEX regex', () => {
+    expect(client.buildCaseLawQuery(params({ query: '6/64' }))).not.toContain('REGEX(STR(?celex)')
+  })
+
+  it('CL-A7 – with provision, filters by case number before counting matches', async () => {
+    const hits = { hits: { type: 'literal', value: 'cites|A17|N 1' } }
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        results: {
+          bindings: [
+            { ...costa, ...hits, celex: { type: 'literal', value: '61964CJ0026' }, title: { type: 'literal', value: 'Case 26-64.' } },
+            { ...costa, ...hits },
+          ],
+        },
+      }),
+    })
+    const result = await client.caseLawQuery(
+      params({ query: '6/64', related_celex: '11957E177', provision: '17' }),
+    )
+    expect(result.results.map((r) => r.celex)).toEqual(['61964CJ0006'])
+    expect(result.total_matched).toBe(1)
   })
 })

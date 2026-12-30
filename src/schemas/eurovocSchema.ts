@@ -9,6 +9,7 @@ export const eurovocSchema = z
   .object({
     concept: z
       .string()
+      .trim()
       .min(2)
       .max(500)
       .describe(
@@ -24,8 +25,26 @@ export const eurovocSchema = z
 
 export type EurovocInput = z.infer<typeof eurovocSchema>;
 
-/** Output of eurlex_by_eurovoc: the hits (same shape as eurlex_search) plus count. */
 export const eurovocOutputSchema = z.object({
+  concept: z
+    .object({
+      uri: z.string().describe('Canonical EuroVoc concept URI'),
+      label: z
+        .string()
+        .nullable()
+        .describe(
+          'Matched preferred label, or null for a URI without a label in the requested language',
+        ),
+      match: z.enum([
+        'uri',
+        'exact',
+        'substring',
+        'cross_language_exact',
+        'cross_language_substring',
+      ]),
+    })
+    .optional()
+    .describe('Selected concept. Omitted if the input could not be resolved unambiguously.'),
   results: z.array(searchResultSchema).describe('Acts tagged with the EuroVoc concept'),
   total: z.number().int().describe('Number of results in `results`'),
 });

@@ -133,4 +133,56 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
     expect(plain).not.toMatch(/&(?:uuml|Ouml|szlig|sect|#8211|#9472);/)
     expect(plain).toContain('ü')
   }, 60_000)
+
+  it.each(['DEU', 'ENG', 'FRA'])('keeps the power in Article 51 of the AI Act in %s (A01)', async (language) => {
+    const input = { celex_id: '32024R1689', language }
+    const result = await handleEurlexStructure(input)
+    const outline = result.structuredContent!.outline
+    const at = outline.findIndex((e) => /^(?:Article|Artikel) 51$/.test(e.label))
+    const page = await handleEurlexFetch({
+      ...input, format: 'plain', max_chars: 1600, offset: outline[at].offset,
+    })
+    expect(page.structuredContent?.content).toContain('10^25')
+    expect(page.structuredContent?.content).not.toContain('1025')
+    const plain = await sharedCellarClient.fetchDocument(input.celex_id, language, 'plain')
+    expect(plain).toContain('1025/2012')
+    expect(plain.slice(outline[at + 1].offset)).toMatch(/^(?:Article|Artikel) 52\n/)
+  }, 60_000)
+
+  it.each([
+    ['32022L2555', 'DEU', 58, 46, 3],
+    ['32022L2555', 'ENG', 58, 46, 3],
+    ['32022L2555', 'FRA', 58, 46, 3],
+    ['02015L2366-20250117', 'DEU', 147, 118, 2],
+    ['02015L2366-20250117', 'ENG', 147, 118, 2],
+  ] as const)('%s in %s lists no references from its correlation table (A11)', async (
+    celex_id, language, total, articles, annexes,
+  ) => {
+    const result = await handleEurlexStructure({ celex_id, language })
+    const { outline, total_headings } = result.structuredContent!
+    expect(total_headings).toBe(total)
+    expect(outline.filter((e) => /^(?:Article|Artikel) /.test(e.label))).toHaveLength(articles)
+    expect(outline.filter((e) => /^(?:ANNEXE?|ANHANG) /.test(e.label))).toHaveLength(annexes)
+  }, 60_000)
+
+  it.each([
+    ['62002CC0414', 46, 3, '3. Article 213 states:'], // A08
+    ['62004TJ0276', 145, 1, '1. By Decision 93/82/EEC'], // A12
+    ['61976CV0001', 22, 1, '1 THE OBJECT OF THE SYSTEM'], // A12
+  ] as const)('%s lists its own paragraphs only (A08, A12)', async (celex_id, count, n, text) => {
+    const result = await handleEurlexStructure({ celex_id, language: 'ENG' })
+    const plain = await sharedCellarClient.fetchDocument(celex_id, 'ENG', 'plain')
+    const { outline } = result.structuredContent!
+    expect(outline.map((e) => e.label)).toEqual(
+      Array.from({ length: count }, (_, i) => `Paragraph ${i + 1}`),
+    )
+    expect(plain.startsWith(text, outline[n - 1].offset)).toBe(true)
+  }, 60_000)
+
+  it('lists no quoted articles or headnotes as headings of a judgment (A11, A12)', async () => {
+    const intel = await handleEurlexStructure({ celex_id: '62009TJ0286', language: 'ENG' })
+    expect(intel.structuredContent!.outline.filter((e) => e.label.startsWith('Article'))).toEqual([])
+    const costa = await handleEurlexStructure({ celex_id: '61964CJ0006', language: 'ENG' })
+    expect(costa.structuredContent!.outline).toEqual([])
+  }, 60_000)
 })

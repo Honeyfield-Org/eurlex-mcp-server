@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { createServer } from '../src/server.js'
 import { CellarClient } from '../src/services/cellarClient.js'
 
 const mockFetch = vi.fn()
@@ -62,7 +65,7 @@ describe('resolveEurovocLabel()', () => {
     const sparqlSent = mockFetch.mock.calls[0][1].body as string
     expect(sparqlSent).toContain('"artificial intelligence"@en')
     expect(sparqlSent).toContain('skos:prefLabel')
-    expect(sparqlSent).toContain('LIMIT 1')
+    expect(sparqlSent).toContain('LIMIT 2')
     expect(sparqlSent).not.toContain('CONTAINS')
     expect(sparqlSent).toContain('STRSTARTS(STR(?concept), "http://eurovoc.europa.eu/")')
     // Should NOT contain document-related predicates
@@ -149,7 +152,7 @@ describe('resolveEurovocLabel() cross-language fallback', () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
-        results: { bindings: [{ concept: { type: 'uri', value: 'http://eurovoc.europa.eu/5181' } }] },
+        results: { bindings: [{ concept: { type: 'uri', value: 'http://eurovoc.europa.eu/5181' }, name: { value: 'data protection' } }] },
       }),
     })
 
@@ -174,7 +177,7 @@ describe('resolveEurovocLabel() cross-language fallback', () => {
     // same exact-match-preferred ORDER BY as the local substring query.
     expect(secondQuery).toContain('STRSTARTS(STR(?concept), "http://eurovoc.europa.eu/")')
     expect(secondQuery).toContain('CONTAINS(LCASE(STR(?label)), LCASE("data protection"))')
-    expect(secondQuery).toContain('ORDER BY DESC(LCASE(STR(?label)) = LCASE("data protection")) STRLEN(STR(?label))')
+    expect(secondQuery).toContain('ORDER BY DESC(MAX(IF(LCASE(STR(?label)) = LCASE("data protection"), 1, 0))) ?concept')
   })
 
   it('does not fall back when the request-language query already finds a match (only 1 fetch call)', async () => {
@@ -198,7 +201,7 @@ describe('resolveEurovocLabel() cross-language fallback', () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
-        results: { bindings: [{ concept: { type: 'uri', value: 'http://eurovoc.europa.eu/5181' } }] },
+        results: { bindings: [{ concept: { type: 'uri', value: 'http://eurovoc.europa.eu/5181' }, name: { value: 'data protection' } }] },
       }),
     })
 
@@ -479,5 +482,112 @@ describe('EuroVoc identifiers and multi-type works', () => {
       .mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
     await new CellarClient().eurovocQuery('http protocol', 'REG', 'ENG', 10)
     expect(mockFetch.mock.calls[0][1].body).toContain('"http protocol"@en')
+  })
+})
+
+describe('EuroVoc concept resolution through MCP', () => {
+  const binding = (id: string, label: string) => ({
+    concept: { value: 'http://eurovoc.europa.eu/' + id },
+    name: { value: label },
+    label: { value: label },
+  })
+
+  it('does not present an unlabelled fallback row as an exact match', async () => {
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
+      .mockResolvedValueOnce(Response.json({ results: { bindings: [{ concept: { value: 'http://eurovoc.europa.eu/5172' } }] } }))
+    expect(await new CellarClient().resolveEurovocConcept('AI', 'ENG')).toBeNull()
+  })
+
+  it('keeps a unique partial label and isolates it from cache mutations', async () => {
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
+      .mockResolvedValueOnce(Response.json({ results: { bindings: [binding('3030', 'artificial intelligence')] } }))
+    const client = new CellarClient()
+    const first = await client.resolveEurovocConcept('artificial intell', 'ENG')
+    expect(first?.match).toBe('substring')
+    first!.label = 'changed'
+    expect(await client.resolveEurovocConcept('ARTIFICIAL INTELL', 'ENG')).toEqual({
+      uri: 'http://eurovoc.europa.eu/3030', label: 'artificial intelligence', match: 'substring',
+    })
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('groups Regionalpolitik by concept before limiting cross-language candidates', async () => {
+    mockFetch.mockImplementation(async () => Response.json({ results: { bindings: [] } }))
+    await new CellarClient().resolveEurovocConcept('Regionalpolitik', 'ENG')
+    const query = mockFetch.mock.calls[2][1].body as string
+    // Both "Regionalpolitik" and "regionalpolitik" refer to concept 2515.
+    expect(query).toMatch(/GROUP BY\s+\?concept\s+(?:ORDER BY[\s\S]*?)?LIMIT 2\b/i)
+  })
+
+  it('prefers a complete cross-language label to a longer partial match', async () => {
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
+      .mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
+      .mockResolvedValueOnce(Response.json({ results: { bindings: [
+        binding('5181', 'data protection'), binding('7927', 'European Data Protection Supervisor'),
+      ] } }))
+    expect(await new CellarClient().resolveEurovocConcept('Data Protection', 'DEU')).toEqual({
+      uri: 'http://eurovoc.europa.eu/5181', label: 'data protection', match: 'cross_language_exact',
+    })
+  })
+
+  it('declines tied exact concepts and accepts exact short labels', async () => {
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings: [binding('1', 'ABC'), binding('2', 'ABC')] } }))
+      .mockResolvedValueOnce(Response.json({ results: { bindings: [binding('1', 'ABC')] } }))
+    expect(await new CellarClient().resolveEurovocConcept('ABC', 'ENG')).toBeNull()
+    expect(await new CellarClient().resolveEurovocConcept('ABC', 'ENG')).toMatchObject({ match: 'exact', label: 'ABC' })
+  })
+
+  it('keeps a direct URI without a preferred label in the requested language', async () => {
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
+    expect(await new CellarClient().resolveEurovocConcept('https://eurovoc.europa.eu/123', 'ENG')).toEqual({
+      uri: 'http://eurovoc.europa.eu/123', label: null, match: 'uri',
+    })
+  })
+
+  async function search(concept: string) {
+    const server = createServer()
+    const client = new Client({ name: 'test-client', version: '1' })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await server.connect(b)
+    await client.connect(a)
+    try {
+      return await client.callTool({ name: 'eurlex_by_eurovoc', arguments: { concept, language: 'ENG', limit: 3 } })
+    } finally {
+      await client.close()
+      await server.close()
+    }
+  }
+
+  it('does not silently search AIDS for AI, even if it is the only substring returned', async () => {
+    mockFetch.mockImplementation(async (_, init) => Response.json({
+      results: { bindings: init.body.includes('CONTAINS') ? [binding('5172', 'AIDS')] : [] },
+    }))
+    const result = await search('AI')
+    expect(mockFetch.mock.calls.some(([, init]) => init.body.includes('work_is_about_concept_eurovoc'))).toBe(false)
+    expect(result.structuredContent).toEqual({ results: [], total: 0 })
+    expect(result.content).toEqual([expect.objectContaining({ text: expect.stringMatching(/full.*label|more specific/i) })])
+  })
+
+  it('asks for clarification if multiple partial labels match', async () => {
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
+      .mockImplementation(async () => Response.json({ results: {
+        bindings: [binding('5181', 'data protection'), binding('7927', 'European Data Protection Supervisor')],
+      } }))
+    const result = await search('protection')
+    expect(result.structuredContent).toEqual({ results: [], total: 0 })
+    expect(mockFetch.mock.calls.some(([, init]) => init.body.includes('work_is_about_concept_eurovoc'))).toBe(false)
+  })
+
+  it.each([
+    ['artificial intelligence', 'exact'],
+    ['https://eurovoc.europa.eu/3030', 'uri'],
+  ])('reports the selected concept for %s even with no documents', async (input, match) => {
+    mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings: [binding('3030', 'artificial intelligence')] } }))
+      .mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
+    const result = await search(input)
+    expect(result.structuredContent).toEqual({
+      concept: { uri: 'http://eurovoc.europa.eu/3030', label: 'artificial intelligence', match },
+      results: [], total: 0,
+    })
   })
 })

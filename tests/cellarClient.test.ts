@@ -145,7 +145,7 @@ describe('fetchDocument()', () => {
   it('T8 – uses Cellar REST URL with content negotiation headers', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
-      text: async () => '<html></html>',
+      text: async () => '<html><body>Article 1</body></html>',
     })
 
     const client = new CellarClient()
@@ -164,7 +164,7 @@ describe('fetchDocument()', () => {
   it('T9 – maps DEU to de in Accept-Language header', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
-      text: async () => '<html></html>',
+      text: async () => '<html><body>Article 1</body></html>',
     })
 
     const client = new CellarClient()
@@ -380,7 +380,7 @@ describe('fetch timeout', () => {
   it('fetchDocument passes AbortSignal to fetch', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
-      text: async () => '<html></html>',
+      text: async () => '<html><body>Article 1</body></html>',
     })
     const client = new CellarClient()
     await client.fetchDocument('32021R0694', 'DEU')
@@ -523,5 +523,113 @@ describe('buildSparqlQuery() – language URI suffix', () => {
       limit: 10,
     })
     expect(query).toContain('language/ITA')
+  })
+})
+
+// ===========================================================================
+// buildSparqlQuery whitespace variants (A10)
+// ===========================================================================
+describe('buildSparqlQuery() – whitespace variants (A10)', () => {
+  const client = new CellarClient()
+  const base = {
+    resource_type: 'REG',
+    language: 'ENG',
+    limit: 10,
+    date_from: '2012-12-12',
+    date_to: '2012-12-12',
+  }
+
+  it('WS1 – ASCII space and U+00A0 NBSP produce the exact same SPARQL query', () => {
+    const ascii = client.buildSparqlQuery({
+      ...base,
+      query: 'Regulation (EU) No 1215/2012 of the European Parliament',
+    })
+    const nbsp = client.buildSparqlQuery({
+      ...base,
+      query: 'Regulation (EU) No\u00A01215/2012 of the European Parliament',
+    })
+    const mixed = client.buildSparqlQuery({
+      ...base,
+      query: 'Regulation  (EU)\tNo\u202F1215/2012   of the European Parliament',
+    })
+
+    expect(ascii).toBe(nbsp)
+    expect(ascii).toBe(mixed)
+  })
+
+  it('WS2 – multi-word query pre-filters by a selective token before REPLACE and matches NBSP titles', () => {
+    const sparql = client.buildSparqlQuery({
+      ...base,
+      query: 'Regulation (EU) No 1215/2012 of the European Parliament',
+    })
+
+    // Selective token pre-filter runs before REPLACE (digit token first)
+    const tokenIdx = sparql.indexOf('CONTAINS(LCASE(STR(?title)), LCASE("1215/2012"))')
+    const replaceIdx = sparql.indexOf('REPLACE(STR(?title),')
+    expect(tokenIdx).toBeGreaterThan(-1)
+    expect(replaceIdx).toBeGreaterThan(tokenIdx)
+    expect(sparql).toContain('LCASE("Regulation (EU) No 1215/2012 of the European Parliament")')
+
+    // Extract the SPARQL REPLACE pattern and verify it normalizes NBSP/NNBSP
+    // without touching non-whitespace UTF-8 characters like "à" or "°".
+    const match = /REPLACE\(STR\(\?title\), "([^"]+)", " "\)/.exec(sparql)
+    expect(match).not.toBeNull()
+    const pattern = match![1].replace(/\\\\/g, '\\')
+    const re = new RegExp(pattern, 'g')
+    const realTitle =
+      'Regulation (EU) No\u00A01215/2012 of the European Parliament and of the Council'
+    expect(realTitle.replace(re, ' ')).toContain(
+      'Regulation (EU) No 1215/2012 of the European Parliament',
+    )
+    const frenchTitle = 'Règlement (UE) n°\u00A01215/2012 du\u202FParlement à Bruxelles'
+    expect(frenchTitle.replace(re, ' ')).toBe(
+      'Règlement (UE) n° 1215/2012 du Parlement à Bruxelles',
+    )
+  })
+
+  it('WS3 – single-word query keeps the fast single CONTAINS filter with no REPLACE overhead', () => {
+    const sparql = client.buildSparqlQuery({
+      query: 'Datenschutz',
+      resource_type: 'any',
+      language: 'DEU',
+      limit: 10,
+    })
+
+    expect(sparql).toContain('FILTER(CONTAINS(LCASE(STR(?title)), LCASE("Datenschutz")))')
+    expect(sparql).not.toContain('REPLACE(STR(?title)')
+  })
+
+  it('WS4 – escapes quotes and backslashes in both token pre-filters and phrase match', () => {
+    const sparql = client.buildSparqlQuery({
+      query: 'Regulation "test" \\ path',
+      resource_type: 'any',
+      language: 'ENG',
+      limit: 10,
+    })
+
+    expect(sparql).toContain('LCASE("Regulation \\"test\\" \\\\ path")')
+    const quoted = client.buildSparqlQuery({ ...base, query: '"test" a' })
+    expect(quoted).toContain('LCASE("\\"test\\"")')
+  })
+
+  it('WS5 – handles whitespace-only and boundary-whitespace queries cleanly', () => {
+    const spacesOnly = client.buildSparqlQuery({
+      query: '   ',
+      resource_type: 'any',
+      language: 'ENG',
+      limit: 10,
+    })
+    expect(spacesOnly).toContain('FILTER(CONTAINS(LCASE(REPLACE(STR(?title),')
+    expect(spacesOnly).toContain('LCASE(" ")')
+    expect(spacesOnly).not.toContain('FILTER( &&')
+
+    const padded = client.buildSparqlQuery({
+      query: ' ai ',
+      resource_type: 'any',
+      language: 'ENG',
+      limit: 10,
+    })
+    expect(padded).toContain('CONTAINS(LCASE(STR(?title)), LCASE("ai"))')
+    expect(padded).toContain('LCASE(" ai ")')
   })
 })

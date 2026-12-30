@@ -5,7 +5,7 @@ import { DEFAULT_LANGUAGE, LANGUAGE_ENUM } from '../languages.js';
 
 /**
  * Input schema for `eurlex_summary`. Like transpositionSchema, `celex_id` is a
- * single required field with no object-level invariant, so `server.tool(schema.shape)`
+ * single required field with no object-level invariant, so the registered schema
  * enforces every rule the handler relies on — no superRefine/refined schema needed.
  * max_chars/offset mirror fetchSchema so summaries paginate the same way full texts do.
  */

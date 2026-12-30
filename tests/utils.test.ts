@@ -118,6 +118,59 @@ describe('stripHtml()', () => {
   })
 })
 
+describe('stripHtml() — numeric powers (audit 2026-12-30, A01)', () => {
+  const sup = (n: string) => `<span class="oj-super">${n}</span>`
+
+  it.each([
+    // 32024R1689 Article 51(2), 32017R1151, 32010L0075, 62020TJ0480
+    [`<p>greater than 10${sup('25')}.</p>`, 'greater than 10^25.'],
+    [`<p>(#.10${sup('11')}/km)</p>`, '(#.10^11/km)'],
+    [`<p>458 × 10${sup('6')} (empirical</p>`, '458 × 10^6 (empirical'],
+    [`<p>30 mg/Nm${sup('3')}</p>`, '30 mg/Nm^3'],
+    ['<p>20 km<span class="coj-super">2</span>, which</p>', '20 km^2, which'],
+    [`<p>3 000 min${sup('–1')} and 5 m${sup('– 1')}</p>`, '3 000 min^–1 and 5 m^– 1'],
+    ['<p>10<sup>-6</sup> 10<SUP>&minus;6</SUP> 10<sup>+3</sup></p>', '10^-6 10^−6 10^+3'],
+    ['<p>10<sup> <i>25</i> </sup></p>', '10^25'],
+    ['<p><i>10</i><span class="superscript">25</span> <b>m</b><span class="super">3</span></p>', '10^25 m^3'],
+    ['<p>&micro;m<sup>2</sup></p>', 'µm^2'],
+    // Signed powers in the English text of 32008R0440.
+    ['<p>Jmol<sup>-1</sup></p>', 'Jmol^-1'],
+    ['<p>μScm<sup>-1</sup></p>', 'μScm^-1'],
+    ['<p>day<sup>-1</sup></p>', 'day^-1'],
+    ['<p>m.sec<sup>-2</sup></p>', 'm.sec^-2'],
+    ['<p>(time)<sup>-1</sup></p>', '(time)^-1'],
+    ['<p>μg· ml<sup>-1</sup></p>', 'μg· ml^-1'],
+  ])('keeps the exponent apart from its base: %s', (raw, plain) => {
+    expect(stripHtml(raw)).toBe(plain)
+    expect(stripHtml(plain)).toBe(plain)
+    expect(processContent(raw, 'xhtml', 1000).content).toBe(raw)
+  })
+
+  it.each([
+    ['plain numbers', '<p>Regulation (EU) No 1025/2012</p>', 'Regulation (EU) No 1025/2012'],
+    ['subscripts', '<p>CO<span class="oj-sub">2</span> H<sub>2</sub>O 10<sub>2</sub></p>', 'CO2 H2O 102'],
+    ['ordinals', `<p>1${sup('er')} 10<sup>th</sup> n${sup('o')} 45</p>`, '1er 10th no 45'],
+    [
+      'bracketed notes',
+      `<p>Council <a href="#ntr1">(<span class="oj-super oj-note-tag">1</span>)</a> 2012 (${sup('2')})</p>`,
+      'Council (1) 2012 (2)',
+    ],
+    ['linked notes after a number', '<p>of 2012<a href="#n1"><sup>1</sup></a></p>', 'of 20121'],
+    ['note tags after a number', '<p>2012<span class="oj-super oj-note-tag">1</span></p>', '20121'],
+    ['notes after a word', `<p>Bi-fuel${sup('3')}</p>`, 'Bi-fuel3'],
+    ['a note after a temperature (32008R0440)', '<p>2°C<sup>4</sup></p>', '2°C4'],
+    ['leading marks', `<p>${sup('1')} Note</p><p>10</p><p>${sup('2')} Note</p>`, '1 Note\n10\n2 Note'],
+    ['fractions', '<p>3<sup>1</sup>/<sub>2</sub></p>', '31/2'],
+  ])('leaves %s unchanged', (_name, raw, plain) => {
+    expect(stripHtml(raw)).toBe(plain)
+  })
+
+  it('never makes the text longer than its markup (cache size estimate)', () => {
+    const raw = '10<sup>2</sup>'
+    expect(stripHtml(raw).length).toBeLessThanOrEqual(raw.length)
+  })
+})
+
 describe('toolError()', () => {
   it('wraps an Error instance into MCP error response', () => {
     const result = toolError(new Error('something broke'))

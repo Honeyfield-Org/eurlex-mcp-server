@@ -1,9 +1,9 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import { eurovocSchema, eurovocOutputSchema } from '../schemas/eurovocSchema.js';
+import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
-import { eurovocUri } from '../services/identifiers.js';
-import type { SearchToolOutput, ToolResult } from '../types.js';
+import type { EurovocToolOutput, ToolResult } from '../types.js';
 import { toCallToolResult, toolError } from '../utils.js';
 
 export async function handleEurlexByEurovoc(input: {
@@ -11,53 +11,37 @@ export async function handleEurlexByEurovoc(input: {
   resource_type: string;
   language: string;
   limit: number;
-}): Promise<ToolResult<SearchToolOutput>> {
+}): Promise<ToolResult<EurovocToolOutput>> {
   try {
-    // A label (as opposed to a URI) is resolved here first, rather than inside
-    // eurovocQuery, so a "no concept found at all" result can be told apart
-    // from "concept found, but no matching documents" (see the two distinct
-    // messages below — the live-smoke finding was that both looked identical).
-    let conceptUri = eurovocUri(input.concept);
-    if (!conceptUri) {
-      const resolved = await sharedCellarClient.resolveEurovocLabel(input.concept, input.language);
-      if (resolved === null) {
-        return {
-          content: [
-            {
-              type: 'text' as const,
-              text:
-                `No EuroVoc concept matches "${input.concept}" — labels were tried in the request ` +
-                'language and, as a fallback, across all 24 official EU languages, with no match. ' +
-                'Try a different or more specific term, or pass a EuroVoc concept URI directly ' +
-                '(e.g. "https://eurovoc.europa.eu/3030").',
-            },
-          ],
-          structuredContent: { results: [], total: 0 },
-        };
-      }
-      conceptUri = resolved;
-    }
-
-    const results = await sharedCellarClient.eurovocQuery(
-      conceptUri,
-      input.resource_type,
-      input.language,
-      input.limit,
-    );
-
-    if (results.length === 0) {
+    const concept = await sharedCellarClient.resolveEurovocConcept(input.concept, input.language);
+    if (!concept) {
       return {
         content: [
-          { type: 'text' as const, text: `No results for EuroVoc concept "${input.concept}"` },
+          {
+            type: 'text',
+            text:
+              `No unique EuroVoc match for "${input.concept}". Use the full preferred label in any ` +
+              'of the 24 official EU languages (e.g. "artificial intelligence") or a EuroVoc URI ' +
+              '(e.g. "https://eurovoc.europa.eu/3030"). Labels of up to three characters must match exactly.',
+          },
         ],
         structuredContent: { results: [], total: 0 },
       };
     }
 
-    const output: SearchToolOutput = { results, total: results.length };
+    const results = await sharedCellarClient.eurovocQuery(
+      concept.uri,
+      input.resource_type,
+      input.language,
+      input.limit,
+    );
+    const output: EurovocToolOutput = { concept, results, total: results.length };
+    const text = results.length
+      ? JSON.stringify(output)
+      : `No results for EuroVoc concept "${input.concept}". Selected concept ${JSON.stringify(concept)}`;
 
     return {
-      content: [{ type: 'text' as const, text: JSON.stringify(output) }],
+      content: [{ type: 'text', text }],
       structuredContent: output,
     };
   } catch (error) {
@@ -70,8 +54,8 @@ export function registerEurovocTool(server: McpServer): void {
     'eurlex_by_eurovoc',
     {
       description:
-        'Searches EU legal acts by EuroVoc thematic concept — the right tool for "documents about X" when the term may not appear in the title. Accepts a concept label in any official EU language (e.g. "artificial intelligence") or an HTTP(S) EuroVoc URI. Returns one result per CELEX. Label resolution automatically falls back across all 24 official EU languages if the request language has no match, so the example works regardless of the default `language`.',
-      inputSchema: eurovocSchema.shape,
+        'Searches EU legal acts by EuroVoc thematic concept — the right tool for "documents about X" when the term may not appear in the title. Accepts a concept label in any official EU language (e.g. "artificial intelligence") or an HTTP(S) EuroVoc URI. Returns the selected URI, preferred label, match method and one result per CELEX. Tries the request language first, then other languages. Labels of up to three characters require an exact match. For ambiguous terms, use a full preferred label or URI.',
+      inputSchema: eurovocSchema,
       outputSchema: eurovocOutputSchema.shape,
       annotations: {
         title: 'Search EU law by topic',
@@ -81,6 +65,7 @@ export function registerEurovocTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params) => toCallToolResult(await handleEurlexByEurovoc(params)),
+    async (params, { signal }) =>
+      toCallToolResult(await runWithSignal(signal, () => handleEurlexByEurovoc(params))),
   );
 }

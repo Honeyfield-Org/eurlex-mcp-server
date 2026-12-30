@@ -44,6 +44,8 @@ export type ParsedProvision =
       /** Latin suffix of an inserted article ("BIS" for 3a), or undefined. */
       suffix?: string;
       paragraph?: number;
+      /** Subparagraph of a raw code (A06P1L2LF = 2). Human input leaves it open. */
+      subparagraph?: number;
       /** Point letter, uppercase ("B" for point (b)); directly under the article when no paragraph. */
       point?: string;
     }
@@ -54,7 +56,7 @@ export type ParsedProvision =
 // A subparagraph code (L1) is only taken as part of a point (A06P1L1LF); a code
 // that ends in one (A17L1) falls through to the exact-code form below.
 const RAW_ARTICLE_RE = new RegExp(
-  `^A0*(\\d{1,3})(${LATIN_SUFFIXES.join('|')})?(?:(?:PT|P)0*(\\d{1,3}))?(?:(?:L\\d{1,2})?(?:PT|L)([A-Z]))?$`,
+  `^A0*(\\d{1,3})(${LATIN_SUFFIXES.join('|')})?(?:(?:PT|P)0*(\\d{1,3}))?(?:(?:L0*(\\d{1,2}))?(?:PT|L)([A-Z]))?$`,
 );
 const RAW_RECITAL_RE = /^C0*(\d{1,3})$/;
 // Codes the tool itself returns in provision_match.provisions, e.g. A45P1SNT2.
@@ -85,7 +87,8 @@ export function parseProvision(input: string): ParsedProvision | null {
       article: Number(rawArticle[1]),
       suffix: rawArticle[2],
       paragraph: rawArticle[3] === undefined ? undefined : Number(rawArticle[3]),
-      point: rawArticle[4],
+      ...(rawArticle[4] === undefined ? {} : { subparagraph: Number(rawArticle[4]) }),
+      point: rawArticle[5],
     };
   }
 
@@ -122,8 +125,10 @@ export function provisionRegex(p: ParsedProvision): string {
   if (p.paragraph === undefined && p.point === undefined) return `${article}(P|L|SNT|$)`;
 
   // A subparagraph (L1) or sentence (SNT1) code may sit before the point:
-  // A06P1L1LF, A06P3SNT1LB.
-  const point = `((SNT|L)[0-9]+)*(PT|L)${p.point}([^A-Z]|L[0-9]|PT|SNT|$)`;
+  // A06P1L1LF, A06P3SNT1LB. A code that names its subparagraph must keep it.
+  const between =
+    p.subparagraph === undefined ? '((SNT|L)[0-9]+)*' : `L0*${p.subparagraph}(SNT[0-9]+)*`;
+  const point = `${between}(PT|L)${p.point}([^A-Z]|L[0-9]|PT|SNT|$)`;
   if (p.paragraph === undefined) return `${article}${point}`;
 
   const paragraph = `${article}(PT|P)0*${p.paragraph}`;
@@ -140,7 +145,8 @@ export function provisionLabel(p: ParsedProvision): string {
     : '';
   const paragraph = p.paragraph === undefined ? '' : `(${p.paragraph})`;
   const point = p.point === undefined ? '' : `(${p.point.toLowerCase()})`;
-  return `Article ${p.article}${suffix}${paragraph}${point}`;
+  const separator = p.subparagraph === undefined ? '' : `, subparagraph ${p.subparagraph}, point `;
+  return `Article ${p.article}${suffix}${paragraph}${separator}${point}`;
 }
 
 /** Upper bound for one "a - b" range, guarding against malformed annotations. */

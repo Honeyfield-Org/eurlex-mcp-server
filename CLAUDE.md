@@ -90,7 +90,7 @@ src/
 │   ├── provision.ts      # Pure: provision parser, Cellar code regex, and citing-paragraph parser (#89)
 │   ├── schemaDialectShim.ts # Strips `$schema` (draft-07) from tools/list — workaround for #49, drop with #50
 │   └── ttlCache.ts       # TtlCache: read-only expiry, no timers, caches null ("not found")
-├── schemas/               # One Zod file per tool: input schema (.shape) + output schema
+├── schemas/               # One Zod file per tool: strict input schema + output schema
 │   ├── searchSchema.ts    # searchResultSchema is shared by search + eurovoc
 │   ├── fetchSchema.ts     # superRefine XOR (celex/eli/oj_ref); handler re-.parse()s to enforce it
 │   └── …Schema.ts
@@ -121,8 +121,8 @@ Follow the schema → tool → client → registration chain:
    filters — do not re-declare these enums. **`DEFAULT_LANGUAGE`** (exported from
    `languages.ts`) is resolved once at startup from the `EURLEX_DEFAULT_LANGUAGE`
    env var, falling back to `ENG`; never hardcode a default language literal. Object-level invariants like "exactly one of
-   celex_id / eli / oj_ref" go in a `superRefine` (the SDK strips whole-object
-   refinements, so the handler must re-validate with an explicit `.parse()`).
+   celex_id / eli / oj_ref" go in a `superRefine` (register the strict base schema with the SDK,
+   then call `.parse()` with the refined schema in the handler).
 2. **Client method** (`cellarClient.ts`): build the SPARQL/REST call here. Every
    user-supplied string interpolated into SPARQL goes through
    **`escapeSparqlString`** (and `escapeRegexMetachars` first when it lands
@@ -133,8 +133,10 @@ Follow the schema → tool → client → registration chain:
 3. **Handler** (`src/tools/<name>.ts`): export `handleEurlexX(input)` returning a
    `ToolResult<T>`, and `registerXTool(server)`. Wrap the return in
    `toCallToolResult(...)` and route errors through `toolError(...)`.
-4. **Registration**: `server.registerTool(name, { description, inputSchema:
-   schema.shape, outputSchema: schema.shape, annotations }, handler)`.
+4. **Registration**: `server.registerTool(name, { description, inputSchema,
+   outputSchema: outputSchema.shape, annotations }, handler)`.
+   Passing only the input shape would silently drop unknown arguments. Wrap
+   network calls with `runWithSignal(extra.signal, ...)` to propagate cancellation.
    `annotations` carries the display `title` plus `readOnlyHint: true`,
    `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` (the
    tools are read-only against an external API; only `eurlex_guide`, a static
@@ -157,7 +159,8 @@ Follow the schema → tool → client → registration chain:
   (`RETRY_DELAYS_MS`, with `MAX_RETRIES` derived from its length).
   Each in-flight cache load has one retry budget. A reader joining during
   backoff shares only the remaining attempts. After a failed load, the next
-  request starts with a fresh budget.
+  request starts with a fresh budget. Cancellation ends that reader's wait.
+  A shared download stops only when the last reader leaves.
 - **Timeout**: 30s per request (`AbortSignal.timeout(REQUEST_TIMEOUT_MS)`); a
   timeout surfaces as an error suggesting the user narrow the query.
 - **TTL caches** (`TtlCache`, expiry checked on read, no timers): EuroVoc labels
@@ -364,6 +367,10 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   `{MA/PART|…}` in the comment) exists only in the REST notice
   (`Accept: application/xml;notice=object`, ~0.1–2 MB per act). `eurlex_metadata`
   aggregates in SPARQL (`GROUP BY ?work`) and fetches the notice in parallel.
+  Use only unclassified dates when estimating a missing entry date. Optional
+  requests stop after 15s or when the base query finishes, whichever is later.
+  Keep all `cdm:directive_date_transposition` dates and all concrete end
+  dates even when the open-ended marker makes the scalar end date null.
   Known upstream data error: DSA 32022R2065 carries `2022-02-17` typed `MA`
   (should be 2024-02-17).
 - **OJ series letter ≠ act type**: an OJ ref like `OJ:L_202401689` encodes only
@@ -371,18 +378,20 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   from it → a SPARQL lookup resolves the real CELEX.
 - **Consolidations can be dated in the future**: Cellar publishes a consolidated
   CELEX (`0…-YYYYMMDD`) before its amendments apply (e.g. `02013L0034-20270130`,
-  seen 2026-11-24). `eurlex_consolidated` lists all versions and picks the newest
+  seen 2026-11-24). `eurlex_consolidated` lists linked versions and picks the newest
   dated today or earlier (Brussels date); the list is cached, the date choice is
   made per call (#85). The list is anchored on the base act via
-  `cdm:act_consolidated_consolidates_resource_legal` (which also links the acts
-  it amends, hence the prefix filter); a `REGEX` over every CELEX literal timed
+  `cdm:act_consolidated_consolidates_resource_legal+` without a row limit.
+  Some versions only link to an earlier version. The path also links the acts
+  it amends, hence the prefix filter. A `REGEX` over every CELEX literal timed
   out live on 2026-12-03. The version date is EUR-Lex's "start date" (the day
   the latest included amendment applies), so `date` (#86) picks the newest
   version dated on or before it from the same cached list — no extra query.
 - **Consolidated versions are fetchable like any CELEX**: Cellar REST serves
   `0…-YYYYMMDD` through the same path, so `eurlex_fetch`/`eurlex_structure`
-  accept it (`DOCUMENT_CELEX_REGEX`). Each version also carries a dated ELI
-  (`eli/dir/2015/2366/2025-01-17`, no `/oj`), resolved by exact match only.
+  accept it (`DOCUMENT_CELEX_REGEX`). Read the dated ELI directly from Cellar,
+  e.g. `eli/dir/2015/2366/2025-01-17` without `/oj`. Return null if missing.
+  CELEX alone cannot distinguish reg, reg_impl and reg_del.
 - **Case-law date bounds with `related_celex`**: for the plain interprets
   relation, compare `SUBSTR(STR(?date), 1, 10)` to the ISO day in SPARQL,
   before LIMIT. Virtuoso's typed date comparison lost 3–4 of 30 judgments
@@ -403,8 +412,10 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   plain literals in `VALUES` return 0 rows (probed 2026-12-08). Procedural
   notices (`CN`/`TN`) are excluded so a later number in a joined case (e.g.
   `C-594/12`, which has a `62012CN0594` notice but no `CJ` of its own) gets 0
-  hits and cleanly falls back to the title scan (`62012CJ0293`). Contradictory
-  `court`/prefix filters return empty immediately.
+  hits and falls back to the title scan (`62012CJ0293`). With `type='any'`,
+  an order or opinion alone triggers a second search for joined judgments.
+  Merge by CELEX before limiting. On failure keep direct hits with a note.
+  Contradictory `court`/prefix filters return empty immediately.
 - **Provision tags live in `owl:Axiom` annotations** (#89): `eurlex_case_law`'s
   `provision` filter reads `annot:reference_to_modified_location` (interprets)
   and `annot:fragment_cited_target` / `annot:fragment_citing_source` (cites)
@@ -437,6 +448,10 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   numbered summaries or tables. Extracts can skip paragraph numbers. Keep
   offsets aligned with the cached plain text. Prefer body anchors when available.
   Use the displayed number because legacy anchors can count rows in extracts.
+  For dotted judgment paragraphs require a sequence in the grounds. A quote
+  between paragraphs or a reference in a correlation table is not a heading.
+- **Plain text** renders numeric powers such as the AI Act's `10^25` before
+  stripping inline markup. The outline and fetched pages use this same text.
 - **General Court extracts** (`TJ` and `TO`) use `_EXT` in fetch and structure.
   Try that suffix only after a 404. Reuse the resolved CELEX for subsequent
   pages. Some original IDs also serve extracts with ECR markers or
@@ -447,14 +462,17 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   For two single-item manifestations of the same expression, check actual
   MIME types with HEAD. Cellar can swap HTML and XHTML labels (#134).
 - **EuroVoc** concept URIs use HTTP in the graph. Match the exact
-  language-tagged preferred label first, then try request-language and
-  cross-language substrings. Group by CELEX before limiting documents.
+  preferred label first, then search within the requested language before
+  trying other languages. Labels up to three characters need an exact match.
+  Only accept unique partial matches. Group by CELEX before limiting documents.
   In that query use `MAX(STR(?dateRaw))` for ISO dates. Virtuoso's typed
   `MAX(?dateRaw)` can assign dates across CELEX groups and change the
   newest results (verified for concept 3030).
 - **NIM titles are member-state-language only** — stored on `cdm:work_title`
   (no per-language expression title) and returned **untranslated**; the
   `language` param on `eurlex_transposition` only sets the `eurlex_url` locale.
+  The optional COUNT shares the timeout policy for metadata supplements.
+  Return `total_found: null` for unavailable or inconsistent counts.
 
 ## Documentation
 

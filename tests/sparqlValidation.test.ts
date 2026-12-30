@@ -224,3 +224,115 @@ describe('validateAndPrepareSparql() – LIMIT policy', () => {
     expect(() => validateAndPrepareSparql(q)).not.toThrow()
   })
 })
+
+describe('validateAndPrepareSparql() – identifiers vs keywords (A15)', () => {
+  it('ID1 – accepts ?service and $service variable names in SELECT', () => {
+    const q1 = 'SELECT ?service WHERE { ?service ?p ?o }'
+    const q2 = 'SELECT $service WHERE { $service ?p ?o }'
+    expect(() => validateAndPrepareSparql(q1)).not.toThrow()
+    expect(() => validateAndPrepareSparql(q2)).not.toThrow()
+  })
+
+  it('ID2 – accepts variables named after other update keywords (?delete, ?insert, ?add, ?drop)', () => {
+    const q = 'SELECT ?delete ?insert ?add ?drop ?load ?clear ?create ?copy ?move WHERE { ?delete ?p ?o }'
+    const { limitAdded } = validateAndPrepareSparql(q)
+    expect(limitAdded).toBe(true)
+  })
+
+  it('ID3 – accepts prefixed names, prefixes, and blank nodes using keyword words', () => {
+    const q =
+      'PREFIX service: <http://example.org/s#>\n' +
+      'PREFIX ex: <http://example.org/e#>\n' +
+      'SELECT ?x WHERE { ?x service:delete _:drop ; ex:my-service ?y ; :add ?z }'
+    expect(() => validateAndPrepareSparql(q)).not.toThrow()
+  })
+
+  it('ID4 – variables/prefixes named like query forms do not confuse SELECT/ASK detection', () => {
+    const q =
+      'PREFIX describe: <http://example.org/>\n' +
+      'PREFIX ask: <http://example.org/>\n' +
+      'SELECT ?construct ?ask WHERE { ?construct describe:p ?ask }'
+    const { query, limitAdded } = validateAndPrepareSparql(q)
+    expect(limitAdded).toBe(true)
+    expect(query).toMatch(/LIMIT 50\s*$/)
+  })
+
+  it('ID5 – PREFIX select: cannot bypass CONSTRUCT rejection', () => {
+    const q = 'PREFIX select: <http://example.org/> CONSTRUCT { ?s select:p ?o } WHERE { ?s ?p ?o }'
+    expect(() => validateAndPrepareSparql(q)).toThrow(/SELECT or ASK/)
+  })
+
+  it('ID6 – still rejects active SERVICE alongside innocent ?service variable or service: prefix', () => {
+    const q1 = 'SELECT ?service WHERE { ?service ?p ?o . SERVICE <http://evil/s> { ?s ?p ?o } }'
+    const q2 =
+      'PREFIX service: <http://example.org/> SELECT ?x WHERE { SERVICE <http://evil/s> { ?x ?p ?o } }'
+    const q3 = 'SELECT ?x WHERE { SERVICE<http://evil/s>{ ?x ?p ?o } }'
+    const q4 = 'SELECT ?x WHERE { SERVICE?ep { ?x ?p ?o } }'
+    const q5 = 'SELECT ?x WHERE { ?x ?p ex:foo.SERVICE <http://evil/s> { ?x ?p ?o } }'
+    expect(() => validateAndPrepareSparql(q1)).toThrow(/SERVICE/)
+    expect(() => validateAndPrepareSparql(q2)).toThrow(/SERVICE/)
+    expect(() => validateAndPrepareSparql(q3)).toThrow(/SERVICE/)
+    expect(() => validateAndPrepareSparql(q4)).toThrow(/SERVICE/)
+    expect(() => validateAndPrepareSparql(q5)).toThrow(/SERVICE/)
+  })
+})
+
+describe('validateAndPrepareSparql() – grammar-compliant LIMIT placement (A15)', () => {
+  it('VL1 – inserts automatic LIMIT before a trailing top-level VALUES clause', () => {
+    const q = 'SELECT ?x WHERE { } VALUES ?x { 1 }'
+    const { query, limitAdded } = validateAndPrepareSparql(q)
+    expect(limitAdded).toBe(true)
+    expect(query).toMatch(/WHERE \{ \}\s+LIMIT 50\s+VALUES \?x \{ 1 \}$/)
+  })
+
+  it('VL2 – inserts automatic LIMIT after ORDER BY / OFFSET and before trailing VALUES', () => {
+    const q = 'SELECT ?x ?y WHERE { ?x ?p ?y } ORDER BY ?x OFFSET 5 VALUES (?x ?y) { (1 2) }'
+    const { query, limitAdded } = validateAndPrepareSparql(q)
+    expect(limitAdded).toBe(true)
+    expect(query).toMatch(/OFFSET 5\s+LIMIT 50\s+VALUES \(\?x \?y\) \{ \(1 2\) \}$/)
+  })
+
+  it('VL3 – handles lowercase values, adjacent }VALUES, and comments before VALUES', () => {
+    const q1 = 'SELECT ?x WHERE {}values ?x { 1 }'
+    const r1 = validateAndPrepareSparql(q1)
+    expect(r1.limitAdded).toBe(true)
+    expect(r1.query).toMatch(/WHERE \{\}\s+LIMIT 50\s+values \?x \{ 1 \}$/)
+
+    const q2 = 'SELECT ?x WHERE { } # comment before values\nVALUES ?x { 1 }'
+    const r2 = validateAndPrepareSparql(q2)
+    expect(r2.limitAdded).toBe(true)
+    expect(r2.query).toBe('SELECT ?x WHERE { } # comment before values\nLIMIT 50\nVALUES ?x { 1 }')
+  })
+
+  it('VL4 – keeps existing top-level LIMIT before VALUES and rejects LIMIT > max', () => {
+    const qOk = 'SELECT ?x WHERE { } LIMIT 25 VALUES ?x { 1 }'
+    const rOk = validateAndPrepareSparql(qOk)
+    expect(rOk.limitAdded).toBe(false)
+    expect(rOk.query).toBe(qOk)
+
+    const qTooHigh = 'SELECT ?x WHERE { } LIMIT 101 VALUES ?x { 1 }'
+    expect(() => validateAndPrepareSparql(qTooHigh)).toThrow(/exceeds the maximum/)
+  })
+
+  it('VL5 – does not place LIMIT before an inner VALUES inside WHERE { ... }', () => {
+    const q = 'SELECT ?x WHERE { VALUES ?x { 1 2 } ?x ?p ?o }'
+    const { query, limitAdded } = validateAndPrepareSparql(q)
+    expect(limitAdded).toBe(true)
+    expect(query).toMatch(/\}\nLIMIT 50$/)
+  })
+
+  it('VL6 – when both inner and outer VALUES exist, places LIMIT before the outer VALUES', () => {
+    const q = 'SELECT ?x ?y WHERE { VALUES ?y { 2 } } VALUES ?x { 1 }'
+    const { query, limitAdded } = validateAndPrepareSparql(q)
+    expect(limitAdded).toBe(true)
+    expect(query).toMatch(/VALUES \?y \{ 2 \} \}\s+LIMIT 50\s+VALUES \?x \{ 1 \}$/)
+  })
+
+  it('VL7 – variable ?values, ex:values, string "VALUES", and comment # VALUES do not trigger VALUES placement', () => {
+    const q =
+      'SELECT ?values WHERE { ?values ex:values "VALUES" } # VALUES ?x { 1 }'
+    const { query, limitAdded } = validateAndPrepareSparql(q)
+    expect(limitAdded).toBe(true)
+    expect(query).toBe(`${q}\nLIMIT 50`)
+  })
+})

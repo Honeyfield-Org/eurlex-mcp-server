@@ -58,13 +58,7 @@ export const fetchSchema = z
 
 export type FetchInput = z.infer<typeof fetchSchema>;
 
-/**
- * Enforces "exactly one of celex_id / eli / oj_ref". Like consolidatedInputSchema,
- * this is an object-level invariant that `server.tool(fetchSchema.shape)` cannot
- * express — the SDK registers only the per-field shape and strips whole-object
- * refinements. The handler (tools/fetch.ts) re-validates input against this refined
- * schema via an explicit `.parse()` call to actually enforce the XOR.
- */
+/** Require exactly one of celex_id, eli and oj_ref. */
 export const fetchInputSchema = fetchSchema.superRefine((data, ctx) => {
   const provided = [data.celex_id, data.eli, data.oj_ref].filter((v) => v !== undefined);
   if (provided.length === 0) {

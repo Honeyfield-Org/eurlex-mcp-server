@@ -53,4 +53,9 @@ export const citationsOutputSchema = z.object({
       cited_by: z.number().int().describe('Rows where other acts reference this one'),
     })
     .describe('How the returned citations split across the two directions'),
+  truncated: z
+    .object({ cites: z.boolean().nullable(), cited_by: z.boolean().nullable() })
+    .describe(
+      'Per direction: true if matches were omitted, false if complete, null if not requested',
+    ),
 });

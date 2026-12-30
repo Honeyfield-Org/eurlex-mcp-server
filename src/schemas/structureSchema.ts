@@ -34,13 +34,7 @@ export const structureSchema = z
 
 export type StructureInput = z.infer<typeof structureSchema>;
 
-/**
- * Enforces "exactly one of celex_id / eli / oj_ref" — identical in spirit to
- * fetchInputSchema. `server.tool(structureSchema.shape)` registers only the
- * per-field shape and strips whole-object refinements, so the handler
- * (tools/structure.ts) re-validates input against this refined schema via an
- * explicit `.parse()` to actually enforce the XOR.
- */
+/** Require exactly one of celex_id, eli and oj_ref. */
 export const structureInputSchema = structureSchema.superRefine((data, ctx) => {
   const provided = [data.celex_id, data.eli, data.oj_ref].filter((v) => v !== undefined);
   if (provided.length === 0) {

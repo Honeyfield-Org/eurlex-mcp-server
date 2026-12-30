@@ -40,13 +40,7 @@ export const metadataSchema = z
 
 export type MetadataInput = z.infer<typeof metadataSchema>;
 
-/**
- * Enforces "exactly one of celex_id / eli / oj_ref". Like consolidatedInputSchema,
- * this is an object-level invariant that `server.tool(metadataSchema.shape)` cannot
- * express — the SDK registers only the per-field shape and strips whole-object
- * refinements. The handler (tools/metadata.ts) re-validates input against this
- * refined schema via an explicit `.parse()` call to actually enforce the XOR.
- */
+/** Require exactly one of celex_id, eli and oj_ref. */
 export const metadataInputSchema = metadataSchema.superRefine((data, ctx) => {
   const provided = [data.celex_id, data.eli, data.oj_ref].filter((v) => v !== undefined);
   if (provided.length === 0) {
@@ -111,7 +105,7 @@ export const metadataOutputSchema = z.object({
     .string()
     .nullable()
     .describe(
-      'ISO date the act entered into force, or null when absent. Distinct from date_application: e.g. the GDPR entered into force on 2016-05-24 but applies from 2018-05-25. See dates_effect for every date Cellar holds.',
+      'ISO date the act entered into force, or null when absent or when every recorded effect date is explicitly classified as application/partial_application only. Derived from the Cellar notice EV entry when available, otherwise heuristically from unclassified (unknown) effect dates — check dates_effect for explicit types vs unknown.',
     ),
   date_application: z
     .string()
@@ -127,9 +121,26 @@ export const metadataOutputSchema = z.object({
   date_end_of_validity: z
     .string()
     .nullable()
-    .describe('ISO date, or null when absent or the open-ended 9999-12-31 sentinel'),
+    .describe(
+      'Latest concrete end-of-validity ISO date when Cellar does not also carry the open-ended 9999-12-31 sentinel; null when absent or when 9999-12-31 is present (even alongside provision-specific end dates — check dates_end_of_validity; never infer full invalidity from a single value alone).',
+    ),
+  dates_end_of_validity: z
+    .array(z.string())
+    .describe(
+      'All distinct concrete end-of-validity ISO dates Cellar holds for the act (excluding the open-ended 9999-12-31 sentinel), ascending. Empty when none exist. If non-empty while date_end_of_validity is null, Cellar also holds 9999-12-31 (e.g. partial/provision-specific expiry, not full invalidity).',
+    ),
   in_force: z.boolean().nullable().describe('In-force status, or null when unknown'),
-  date_transposition: z.string().nullable().describe('ISO date, or null when absent'),
+  date_transposition: z
+    .string()
+    .nullable()
+    .describe(
+      'Earliest transposition ISO date recorded by Cellar for a directive, or null when absent. Directives can carry several raw deadlines — check dates_transposition for all values (raw dates without provision-level scope).',
+    ),
+  dates_transposition: z
+    .array(z.string())
+    .describe(
+      'All distinct transposition ISO dates recorded by Cellar (cdm:directive_date_transposition), ascending. Empty when absent. Raw Cellar values without interpretation of which provisions each deadline covers.',
+    ),
   resource_type: z.string(),
   authors: z.array(z.string()),
   eurovoc_concepts: z.array(z.string()),

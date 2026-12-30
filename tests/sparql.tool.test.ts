@@ -99,4 +99,23 @@ describe('handleEurlexSparql()', () => {
     expect(res.isError).toBe(true)
     expect(res.content[0].text).toContain('Error')
   })
+
+  it('TH8 – accepts ?service variable and inserts automatic LIMIT before trailing VALUES (A15)', async () => {
+    mockExecuteRawSparql.mockResolvedValueOnce(
+      selectJson([{ service: { type: 'literal', value: '1' } }], ['service']),
+    )
+
+    const res = await handleEurlexSparql({
+      query: 'SELECT ?service WHERE { } VALUES ?service { 1 }',
+    })
+    expect(res.isError).toBeFalsy()
+
+    expect(mockExecuteRawSparql).toHaveBeenCalledTimes(1)
+    const sent = mockExecuteRawSparql.mock.calls[0][0] as string
+    expect(sent).toMatch(/WHERE \{ \}\s+LIMIT 50\s+VALUES \?service \{ 1 \}$/)
+
+    const out = JSON.parse(res.content[0].text) as SparqlRawResult
+    expect(out.limit_added).toBe(true)
+    expect(out.row_count).toBe(1)
+  })
 })

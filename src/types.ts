@@ -54,6 +54,16 @@ export interface SearchToolOutput {
   total: number;
 }
 
+export interface EurovocConcept {
+  uri: string;
+  label: string | null;
+  match: 'uri' | 'exact' | 'substring' | 'cross_language_exact' | 'cross_language_substring';
+}
+
+export interface EurovocToolOutput extends SearchToolOutput {
+  concept?: EurovocConcept;
+}
+
 export type EffectDateType = 'entry_into_force' | 'application' | 'partial_application' | 'unknown';
 
 export interface EffectDate {
@@ -81,17 +91,37 @@ export interface MetadataResult {
   title: string;
   /** ISO date, or null when absent. */
   date_document: string | null;
-  /** ISO date the act entered into force, or null when absent. Distinct from date_application. */
+  /**
+   * ISO date the act entered into force, or null when absent or when every
+   * recorded effect date is explicitly classified as application /
+   * partial_application only. Derived from the Cellar notice EV entry when
+   * available, otherwise heuristically from unclassified (`unknown`) dates.
+   */
   date_entry_into_force: string | null;
   /** ISO date from which the act (or its remaining provisions) applies; null when unknown or not separate. */
   date_application: string | null;
   /** Every entry-into-force / application date Cellar holds for the act, ascending. */
   dates_effect: EffectDate[];
-  /** ISO date, or null when absent OR when it is the Cellar `9999-12-31` sentinel. */
+  /**
+   * Latest concrete end-of-validity ISO date when Cellar does not also hold the
+   * open-ended `9999-12-31` sentinel; null when absent or when `9999-12-31` is
+   * present (even alongside partial/provision-specific end dates).
+   */
   date_end_of_validity: string | null;
+  /**
+   * All distinct concrete end-of-validity ISO dates Cellar holds (excluding
+   * `9999-12-31`), ascending. When `date_end_of_validity` is null while this
+   * array is non-empty, Cellar also holds `9999-12-31` (partial expiry only).
+   */
+  dates_end_of_validity: string[];
   in_force: boolean | null;
-  /** ISO date, or null when absent. */
+  /**
+   * Earliest transposition ISO date recorded by Cellar (`cdm:directive_date_transposition`),
+   * or null when absent. Check `dates_transposition` when a directive has multiple deadlines.
+   */
   date_transposition: string | null;
+  /** All distinct transposition ISO dates Cellar holds for the directive, ascending (raw values). */
+  dates_transposition: string[];
   resource_type: string;
   authors: string[];
   eurovoc_concepts: string[];
@@ -131,6 +161,8 @@ export interface CitationsResult {
    * `cited_by` counts the inverse rows (other acts reference this one).
    */
   counts: { cites: number; cited_by: number };
+  /** True when matching edges were omitted, null for an unrequested direction. */
+  truncated: { cites: boolean | null; cited_by: boolean | null };
 }
 
 export interface PreparatoryResult {
@@ -187,6 +219,8 @@ export interface CaseLawResult {
   total_matched?: number;
   /** Provision filter only: a row cap was reached, so matches may be missing. */
   truncated?: boolean;
+  /** Set when the search for a joined judgment failed, so `results` may be incomplete. */
+  note?: string;
 }
 
 export interface TranspositionQueryParams {
@@ -217,12 +251,8 @@ export interface TranspositionResult {
   results: TranspositionEntry[];
   /** Number of measures in `results` (<= limit). */
   returned: number;
-  /**
-   * Full number of matching measures; when > returned, `results` was truncated
-   * to limit. Best-effort count: equals `returned` when the COUNT query fails
-   * (so it never over-reports what was actually retrieved).
-   */
-  total_found: number;
+  /** Full number of matching measures, or null if COUNT failed or contradicted the page. */
+  total_found: number | null;
 }
 
 /**
@@ -361,7 +391,8 @@ export interface ConsolidatedResult {
   offset: number;
   /** Offset to request next to continue reading, or `null` when there is no more content. */
   next_offset: number | null;
-  eli_url: string;
+  /** ELI Cellar stores for this version, or `null` when it stores none. */
+  eli_url: string | null;
   /** The resolved consolidated CELEX ID, e.g. "02016R0679-20160504". */
   consolidated_celex: string;
   /** ISO date parsed from the CELEX's "-YYYYMMDD" suffix, or `null` when absent. */

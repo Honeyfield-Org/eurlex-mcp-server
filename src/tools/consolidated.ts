@@ -5,6 +5,7 @@ import {
   consolidatedSchema,
   consolidatedOutputSchema,
 } from '../schemas/consolidatedSchema.js';
+import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { ConsolidatedResult, ToolResult } from '../types.js';
 import { sliceContent, toCallToolResult, toolError } from '../utils.js';
@@ -58,10 +59,6 @@ export async function handleEurlexConsolidated(input: {
   offset: number;
 }): Promise<ToolResult<ConsolidatedResult>> {
   try {
-    // `server.tool(consolidatedSchema.shape)` only registers the per-field
-    // shape with the SDK — the celex_id XOR doc_type+year+number invariant is
-    // an object-level refinement that gets stripped in that process. Re-parse
-    // against the refined schema here so the invariant is actually enforced.
     const parsed = consolidatedInputSchema.parse(input);
 
     let docType: string;
@@ -134,8 +131,8 @@ export function registerConsolidatedTool(server: McpServer): void {
     'eurlex_consolidated',
     {
       description:
-        'Fetches the consolidated version of an EU legal act, with all amendments merged in: by default the version that applies today, or with date (YYYY-MM-DD) the version that applied on that day, e.g. when a judgment was given. A consolidation is dated from the day the latest amendment it includes applies, so the tool returns the newest consolidation EUR-Lex holds dated on or before the as-of date; the date of the next one is reported in upcoming_consolidation_date. EUR-Lex does not consolidate every change, so where exactness matters compare consolidation_date with the amending acts (eurlex_citations). EUR-Lex also publishes consolidations dated in the future: they are never returned as today\'s text, but a future date can select them. The consolidation date says nothing about whether the act itself already applied on that day (e.g. the consolidated GDPR is dated 2016-05-04, the GDPR applies from 2018-05-25): check eurlex_metadata for that. Consolidated texts are documentation only and have no legal effect. To outline this text or jump to an article, pass the returned consolidated_celex to eurlex_structure and eurlex_fetch. Identify the act with celex_id (e.g. "32016R0679") OR with doc_type + year + number — provide exactly one of the two. celex_id must be a sector-3 secondary-law CELEX (3YYYY[R|L|D]NNNN).',
-      inputSchema: consolidatedSchema.shape,
+        'Fetches the consolidated version of an EU legal act, with all amendments merged in: by default the version that applies today, or with date (YYYY-MM-DD) the version that applied on that day, e.g. when a judgment was given. A consolidation is dated from the day the latest amendment it includes applies, so the tool returns the newest consolidation linked to the act in Cellar and dated on or before the as-of date; the date of the next one is reported in upcoming_consolidation_date. Cellar links can be incomplete and EUR-Lex does not consolidate every change, so where exactness matters compare consolidation_date with the amending acts (eurlex_citations). EUR-Lex also publishes consolidations dated in the future: they are never returned as today\'s text, but a future date can select them. The consolidation date says nothing about whether the act itself already applied on that day (e.g. the consolidated GDPR is dated 2016-05-04, the GDPR applies from 2018-05-25): check eurlex_metadata for that. Consolidated texts are documentation only and have no legal effect. To outline this text or jump to an article, pass the returned consolidated_celex to eurlex_structure and eurlex_fetch. Identify the act with celex_id (e.g. "32016R0679") OR with doc_type + year + number — provide exactly one of the two. celex_id must be a sector-3 secondary-law CELEX (3YYYY[R|L|D]NNNN).',
+      inputSchema: consolidatedSchema,
       outputSchema: consolidatedOutputSchema.shape,
       annotations: {
         title: 'Get consolidated EU legal act',
@@ -145,6 +142,7 @@ export function registerConsolidatedTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params) => toCallToolResult(await handleEurlexConsolidated(params)),
+    async (params, { signal }) =>
+      toCallToolResult(await runWithSignal(signal, () => handleEurlexConsolidated(params))),
   );
 }

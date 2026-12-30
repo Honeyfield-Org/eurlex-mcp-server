@@ -1,3 +1,11 @@
+import { currentSignal, runWithSignal, untilCancelled } from './cancellation.js';
+
+interface PendingLoad<V> {
+  request: Promise<V>;
+  controller: AbortController;
+  readers: number;
+}
+
 /**
  * Small in-memory TTL cache with FIFO (insertion-order) eviction beyond
  * `maxEntries`. Expiry is checked lazily on `get()` only — there is no
@@ -9,7 +17,7 @@
  */
 export class TtlCache<V> {
   private readonly store = new Map<string, { value: V; expiresAt: number; bytes: number }>();
-  private readonly pending = new Map<string, Promise<V>>();
+  private readonly pending = new Map<string, PendingLoad<V>>();
   private bytes = 0;
 
   constructor(
@@ -42,23 +50,44 @@ export class TtlCache<V> {
    * Share one load per key. A caller joining during backoff inherits only
    * the remaining attempts. Cache null as a result, but share undefined
    * and rejections only with current callers so later calls can retry.
+   * The load has its own signal: a cancelled caller only stops waiting, and the
+   * load is aborted once no caller is left.
    */
   async getOrLoad(key: string, load: () => Promise<V>): Promise<V> {
+    currentSignal()?.throwIfAborted();
     const cached = this.get(key);
     if (cached !== undefined) return cached;
-    const pending = this.pending.get(key);
-    if (pending) return pending;
 
-    const request = load().then((value) => {
-      if (value !== undefined) this.set(key, value);
+    const entry = this.pending.get(key) ?? this.startLoad(key, load);
+    entry.readers++;
+    try {
+      return await untilCancelled(entry.request);
+    } finally {
+      if (--entry.readers === 0) {
+        this.forget(key, entry);
+        entry.controller.abort();
+      }
+    }
+  }
+
+  private startLoad(key: string, load: () => Promise<V>): PendingLoad<V> {
+    const controller = new AbortController();
+    const request = runWithSignal(controller.signal, load).then((value) => {
+      // An abandoned load can finish after a replacement has populated the cache.
+      if (!controller.signal.aborted && value !== undefined) this.set(key, value);
       return value;
     });
-    this.pending.set(key, request);
-    try {
-      return await request;
-    } finally {
-      this.pending.delete(key);
-    }
+    const entry = { request, controller, readers: 0 };
+    this.pending.set(key, entry);
+    // Also handles the rejection when every caller has already left.
+    const settled = (): void => this.forget(key, entry);
+    request.then(settled, settled);
+    return entry;
+  }
+
+  /** An abandoned load may settle after a new one started under the same key. */
+  private forget(key: string, entry: PendingLoad<V>): void {
+    if (this.pending.get(key) === entry) this.pending.delete(key);
   }
 
   set(key: string, value: V): void {

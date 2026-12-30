@@ -244,7 +244,7 @@ it('coalesces EuroVoc fallback and version lists and isolates the returned lists
     .mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
     .mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
     .mockResolvedValueOnce(
-      Response.json({ results: { bindings: [{ concept: { value: 'uri' } }] } }),
+      Response.json({ results: { bindings: [{ concept: { value: 'uri' }, name: { value: 'data protection' } }] } }),
     )
     .mockResolvedValueOnce(lookup(version))
   const label = () => client.resolveEurovocLabel('data protection', 'DEU')

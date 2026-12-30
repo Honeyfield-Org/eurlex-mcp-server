@@ -121,12 +121,20 @@ describe('Phase 5 – Live Validation', () => {
     expect(result.celex_id).toBe('32016R0679')
     expect(result.total).toBeGreaterThanOrEqual(1)
     expect(result.citations.length).toBeGreaterThanOrEqual(1)
+    const edges = result.citations.map(c => `${c.celex}:${c.relationship}`)
+    expect(new Set(edges).size).toBe(result.total)
 
     const first = result.citations[0]
     expect(first).toHaveProperty('celex')
     expect(first).toHaveProperty('title')
     expect(first).toHaveProperty('relationship')
     expect(first).toHaveProperty('eurlex_url')
+  }, TIMEOUT)
+
+  it('C-LIVE-2: GDPR at limit 1 flags omitted incoming citations', async () => {
+    const result = await client.citationsQuery('32016R0679', 'ENG', 'both', 1)
+    expect(result.counts).toEqual({ cites: 1, cited_by: 0 })
+    expect(result.truncated).toEqual({ cites: true, cited_by: true })
   }, TIMEOUT)
 
   // E-LIVE-1: EuroVoc finds AI Act (use direct URI + REG filter to narrow results)

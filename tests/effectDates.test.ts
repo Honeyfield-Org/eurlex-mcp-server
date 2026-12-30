@@ -46,8 +46,10 @@ const base: MetadataResult = {
     { date: '2018-05-25', type: 'unknown', note: null },
   ],
   date_end_of_validity: null,
+  dates_end_of_validity: [],
   in_force: true,
   date_transposition: null,
+  dates_transposition: [],
   resource_type: 'REG',
   authors: ['European Parliament'],
   eurovoc_concepts: ['data protection'],
@@ -98,10 +100,51 @@ describe('mergeEffectDates()', () => {
     expect(merged.date_application).toBe('2026-08-02')
   })
 
-  it('keeps the heuristic entry-into-force date when the notice has no EV entry', () => {
+  it('keeps the heuristic entry-into-force date when an unclassified SPARQL date remains and notice has no EV entry', () => {
     const merged = mergeEffectDates(base, [{ date: '2018-05-25', type: 'application', note: null }])
     expect(merged.date_entry_into_force).toBe('2016-05-24')
     expect(merged.date_application).toBe('2018-05-25')
+  })
+
+  it('does not surface a date explicitly classified only as application as date_entry_into_force (A19)', () => {
+    const singleDateBase: MetadataResult = {
+      ...base,
+      date_entry_into_force: '2018-05-25',
+      dates_effect: [{ date: '2018-05-25', type: 'unknown', note: null }],
+    }
+    const merged = mergeEffectDates(singleDateBase, [
+      { date: '2018-05-25', type: 'application', note: 'See Art 99' },
+    ])
+    expect(merged.date_entry_into_force).toBeNull()
+    expect(merged.date_application).toBe('2018-05-25')
+    expect(merged.dates_effect).toEqual([
+      { date: '2018-05-25', type: 'application', note: 'See Art 99' },
+    ])
+  })
+
+  it('does not surface a date explicitly classified only as partial_application as date_entry_into_force (A19)', () => {
+    const singleDateBase: MetadataResult = {
+      ...base,
+      date_entry_into_force: '2025-02-02',
+      dates_effect: [{ date: '2025-02-02', type: 'unknown', note: null }],
+    }
+    const merged = mergeEffectDates(singleDateBase, [
+      { date: '2025-02-02', type: 'partial_application', note: 'Partial application See Art 113(a)' },
+    ])
+    expect(merged.date_entry_into_force).toBeNull()
+    expect(merged.date_application).toBeNull()
+  })
+
+  it('recomputes heuristic entry-into-force only over remaining unclassified dates when the earliest date is typed application (A19)', () => {
+    const merged = mergeEffectDates(base, [
+      { date: '2016-05-24', type: 'application', note: 'See Art 99' },
+    ])
+    expect(merged.date_entry_into_force).toBe('2018-05-25')
+    expect(merged.date_application).toBe('2016-05-24')
+    expect(merged.dates_effect).toEqual([
+      { date: '2016-05-24', type: 'application', note: 'See Art 99' },
+      { date: '2018-05-25', type: 'unknown', note: null },
+    ])
   })
 
   it('does not mutate the base result', () => {

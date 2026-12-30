@@ -422,3 +422,124 @@ describe('parseOutline() — case-law layouts (#132)', () => {
     )
   })
 })
+
+describe('parseOutline() — audit 2026-12-30', () => {
+  const outline = (raw: string, numberedParagraphs: boolean | 'opinion' = false) => {
+    const plain = stripHtml(raw)
+    const { entries } = parseOutline(plain, 300, { raw, numberedParagraphs })
+    for (const { label, offset } of entries) {
+      expect(norm(plain.slice(offset))).toMatch(new RegExp('^' + label.replace('Paragraph ', '')))
+    }
+    return { plain, entries, labels: entries.map((e) => e.label) }
+  }
+
+  it('A01 – offsets after a power still start at the next article', () => {
+    const { plain, entries } = outline(
+      '<p class="oj-ti-art">Article 51</p><p>greater than 10<span class="oj-super">25</span>.</p>' +
+        '<p class="oj-ti-art">Article 52</p><p>Procedure</p>',
+    )
+    expect(plain).toContain('greater than 10^25.')
+    expect(sliceContent(plain, 100, entries[1].offset).content).toBe('Article 52\nProcedure')
+  })
+
+  // 62002CC0414: point 2 quotes "3." from Article 202 in a <dt> of its own.
+  it('A08 – one standalone quoted number does not displace the paragraph', () => {
+    const { plain, entries } = outline(
+      '<p></p>  1.<span>&nbsp;</span> By order\n<p></p>  2.<span>&nbsp;</span> Article 202 provides:' +
+        '<dl><dt>3. </dt><dd>The debtors shall be: </dd></dl>' +
+        '<p></p>  3.<span>&nbsp;</span> Article 213 states:<p></p>  4.<span>&nbsp;</span> Paragraph 79(2)',
+      'opinion',
+    )
+    expect(entries.map((e) => e.offset)).toEqual(
+      ['1. By', '2. Article', '3. Article 213', '4. Paragraph'].map((s) => plain.indexOf(s)),
+    )
+  })
+
+  it('A08 – standalone paragraphs still win over the contents and a later list (#112)', () => {
+    const text = [
+      '1. Contents', '2. Contents', '3. Contents',
+      '1.', 'First', '2.', 'Second', '3.', 'Third', '1. Annexed list', '2. Annexed list',
+    ].join('\n')
+    const { entries } = parseOutline(text, 300, { numberedParagraphs: 'opinion' })
+    expect(entries.map((e) => e.offset)).toEqual(
+      ['1.\nFirst', '2.\nSecond', '3.\nThird'].map((s) => text.indexOf(s)),
+    )
+  })
+
+  // 32022L2555 (oj-tbl-txt), 02015L2366-20250117 (tbl-norm), 32004L0018 (contents)
+  it.each(['oj-tbl-txt', 'tbl-norm', 'tbl-left', 'oj-tbl-num'])(
+    'A11 – ignores references in %s table cells, before and after the annexes',
+    (cls) => {
+      const row = (...cells: string[]) =>
+        `<tr>${cells.map((c) => `<td>\n  <p class="${cls}">\n <span>${c}</span></p>\n</td>`).join('\n')}</tr>`
+      const { labels } = outline(
+        `<p class="oj-ti-tbl">TITLE I</p><table>${row('Article 1', '3')}</table>` +
+          '<p class="oj-ti-section-1">TITLE I</p><p class="oj-ti-art">Article 1</p><p>Scope</p>' +
+          `<p class="oj-doc-ti">ANNEX I</p><p>CORRELATION TABLE</p>
+           <table>${row('Article 1(7)', 'Article 4')}${row('Annex II', 'Annex I')}</table>`,
+      )
+      expect(labels).toEqual(['TITLE I', 'Article 1', 'ANNEX I'])
+    },
+  )
+
+  it('A11 – keeps headings inside layout tables and articles of an annexed agreement', () => {
+    const { labels } = outline(
+      '<table><tr><td><p>Article 1</p></td><td><p>Scope</p></td></tr></table>' +
+        '<table><tr><td><p class="ti-art">Article 2</p><p class="normal">Text</p></td></tr></table>' +
+        '<p class="doc-ti">ANNEX</p><p>AGREEMENT</p><p class="ti-art">Article 1</p><p>Aim</p>' +
+        '<table><tr><td><p class="tbl-txt"></p></td><td><p class="ti-art">Article 2</p></td></tr></table>',
+    )
+    expect(labels).toEqual(['Article 1', 'Article 2', 'ANNEX', 'Article 1', 'Article 2'])
+  })
+
+  // 62009TJ0286 point 35
+  it('A11 – ignores the articles of a decision quoted between numbered paragraphs', () => {
+    const { labels } = outline(
+      '<p>35</p>\n\n<p>The contested decision reads as follows:</p>' +
+        '<p class="ti-art">‘<span>Article 1</span></p><p>Intel …</p>' +
+        '<p class="ti-art"><span>Article 2</span></p><p>A fine …</p>\n\n<p>36</p>\n\n<p>Next.</p>' +
+        '<p>ANNEX</p><p>List</p>',
+      true,
+    )
+    expect(labels).toEqual(['Paragraph 35', 'Paragraph 36', 'ANNEX'])
+  })
+
+  // 62004TJ0276: <a name="MO"> opens the grounds, <a name="DI"> the operative part.
+  const list = (count: number, text: string, dot = '.') =>
+    Array.from({ length: count }, (_, i) => `<p>${i + 1}${dot} ${text}</p>`).join('\n')
+  const judgment = (grounds: string) =>
+    `<h2>Summary</h2>\n${list(12, 'Headnote', ' .')}\n<a name="MO"/>\n   <h2 class="rech">Grounds</h2>\n` +
+    `${grounds}\n<a name="DI"/>\n   <h2 class="rech">Operative part</h2>\n${list(12, 'Orders')}`
+
+  it('A12 – reads dotted paragraphs in the grounds of a judgment', () => {
+    const { plain, entries, labels } = outline(
+      judgment(list(12, 'Finding').replace('<p>3.', '<p>‘ Article 1</p><p>Article 2</p><p>Fines</p><p>3.')),
+      true,
+    )
+    expect(labels).toEqual(Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1}`))
+    expect(entries[0].offset).toBe(plain.indexOf('1. Finding'))
+    expect(entries[11].offset).toBe(plain.indexOf('12. Finding'))
+  })
+
+  it('A12 – does not use headnotes, orders or a short list of submissions (61964CJ0006, 61964CJ0021)', () => {
+    expect(outline(judgment('<p>THE COURT FINDS</p>'), true).labels).toEqual([])
+    expect(outline(judgment(list(5, 'Submission', ' .')), true).labels).toEqual([])
+    expect(outline(list(12, 'Headnote'), true).labels).toEqual([])
+  })
+
+  it('A12 – prefers undotted paragraphs to a longer dotted list in the grounds', () => {
+    const { labels } = outline(judgment(`<p>1 First</p>\n<p>2 Second</p>\n${list(12, 'Company')}`), true)
+    expect(labels).toEqual(['Paragraph 1', 'Paragraph 2'])
+  })
+
+  // 61976CV0001: the section numeral shares a line with point 1.
+  it('A12 – finds paragraph 1 after a Roman section numeral', () => {
+    const text = ['1. SUMMARY', '2. SUMMARY', 'I 1 THE OBJECT', '2 IN THIS CASE', 'II', '3 THE POWER'].join('\n')
+    const { entries } = parseOutline(text, 300, { numberedParagraphs: 'opinion' })
+    expect(entries.map((e) => [e.label, e.offset])).toEqual([
+      ['Paragraph 1', text.indexOf('1 THE')],
+      ['Paragraph 2', text.indexOf('2 IN')],
+      ['Paragraph 3', text.indexOf('3 THE')],
+    ])
+  })
+})

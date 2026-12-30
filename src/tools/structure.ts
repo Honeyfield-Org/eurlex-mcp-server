@@ -5,6 +5,7 @@ import {
   structureSchema,
   structureOutputSchema,
 } from '../schemas/structureSchema.js';
+import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import { cellarDocumentUrl } from '../services/identifiers.js';
 import type { StructureResult, ToolResult } from '../types.js';
@@ -20,8 +21,6 @@ export async function handleEurlexStructure(input: {
   language: string;
 }): Promise<ToolResult<StructureResult>> {
   try {
-    // `server.tool(structureSchema.shape)` strips the object-level XOR refinement;
-    // re-parse against the refined schema so "exactly one identifier" is enforced.
     const parsed = structureInputSchema.parse(input);
 
     const requestedId = await sharedCellarClient.resolveCelexId(parsed);
@@ -81,7 +80,7 @@ export function registerStructureTool(server: McpServer): void {
     {
       description:
         'Returns the outline of an EU or EFTA document — its chapters, sections, articles and annexes — each with a character offset into the document\'s plain text. Use it as a map for targeted reading: read an article\'s offset from the outline, then call eurlex_fetch(celex_id, format:"plain", offset, max_chars) with that offset to jump straight to that article instead of paging from the top of a long act. Identify the act by celex_id (e.g. "32024R1689"), eli, or oj_ref — provide exactly one. Each outline entry has: level (1=part/title/annex, 2=chapter, 3=section, 4=article), label (e.g. "Article 5", "CHAPTER III"), title (the heading\'s subtitle, e.g. "Prohibited AI practices"), and offset. total_headings is the full count; the returned list is capped at 300 for very large acts (truncated=true). Heading offsets are specific to the chosen language and to plain (tag-stripped) text — pass the SAME language to the follow-up eurlex_fetch call and keep format:"plain". Offsets are also specific to the text of the CELEX they were computed for: the outline of an original act (e.g. "32016R0679") does NOT fit the consolidated text, which differs (consolidated versions usually omit the recitals and merge in amendments). To outline the consolidated text, pass its consolidated CELEX (e.g. "02016R0679-20160504", the consolidated_celex from eurlex_consolidated); those offsets then fit eurlex_fetch with that CELEX and eurlex_consolidated for that same version. Heading recognition covers English, German and French documents. For case-law documents (CELEX sector 6, e.g. CJEU judgments) the outline additionally lists numbered paragraphs in judgments, Opinions of the Court and Advocate General opinions as "Paragraph N" (level 4); detection depends on the layout. For General Court judgments and orders, a 404 triggers a lookup of the _EXT extract. Known extracts carry a note and can skip paragraphs. Pass the returned celex_id to eurlex_fetch.',
-      inputSchema: structureSchema.shape,
+      inputSchema: structureSchema,
       outputSchema: structureOutputSchema.shape,
       annotations: {
         title: 'Outline an EU act and locate its articles',
@@ -91,6 +90,7 @@ export function registerStructureTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params) => toCallToolResult(await handleEurlexStructure(params)),
+    async (params, { signal }) =>
+      toCallToolResult(await runWithSignal(signal, () => handleEurlexStructure(params))),
   );
 }

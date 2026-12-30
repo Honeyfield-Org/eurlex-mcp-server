@@ -90,6 +90,44 @@ describe('parseProvision() – review fixes', () => {
   })
 })
 
+describe('explicit subparagraph codes (A06)', () => {
+  it('PS1 – keeps the subparagraph of a raw code', () => {
+    expect(parseProvision('A06P1L2LF')).toEqual({
+      kind: 'article',
+      article: 6,
+      suffix: undefined,
+      paragraph: 1,
+      subparagraph: 2,
+      point: 'F',
+    })
+  })
+
+  it('PS2 – matches only that subparagraph', () => {
+    expect(matches('A06P1L1LF', 'A06P1L1LF')).toBe(true)
+    expect(matches('A06P1L1LF', 'A06P1L1PTF')).toBe(true)
+    expect(matches('A06P1L1LF', 'A06P1L1LFSNT2')).toBe(true)
+    expect(matches('A06P1L2LF', 'A06P1L1LF')).toBe(false)
+    expect(matches('A06P1L1LF', 'A06P1L2LF')).toBe(false)
+    expect(matches('A06P1L1LF', 'A06P1L10LF')).toBe(false)
+    expect(matches('A06P1L1LF', 'A06P1LF')).toBe(false)
+    expect(matches('A07L1LF', 'A07L2LF')).toBe(false)
+  })
+
+  it('PS3 – human input and codes without a subparagraph stay broad', () => {
+    for (const code of ['A06P1L1LF', 'A06P1L2LF', 'A06P1LF', 'A06P1PTFL2']) {
+      expect(matches('6(1)(f)', code)).toBe(true)
+      expect(matches('A06P1LF', code)).toBe(true)
+    }
+  })
+
+  it('PS4 – the label names the subparagraph', () => {
+    expect(provisionLabel(parseProvision('A06P1L2LF')!)).toBe(
+      'Article 6(1), subparagraph 2, point (f)',
+    )
+    expect(provisionLabel(parseProvision('6(1)(f)')!)).toBe('Article 6(1)(f)')
+  })
+})
+
 describe('provisionRegex()', () => {
   it('PR1 – an article matches itself and its subdivisions, zero-padded or not', () => {
     expect(matches('17', 'A17')).toBe(true)

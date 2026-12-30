@@ -14,6 +14,41 @@ const TAG_STRIPPERS: RegExp[] = [
   /<style\b[^>]*>[\s\S]*?<\/style\b[^>]*>/gi,
 ];
 
+// A superscript that holds nothing but a (signed) number. The callback in
+// markPowers decides whether the tag is a superscript and whether it is a power.
+const SUPERSCRIPT_NUMBER =
+  /<(sup|span)\b([^>]*)>(?:\s*<(?:span|i|b|em|strong)\b[^>]*>)*\s*(?=([+\-−–]|&minus;|&ndash;|&#8211;|&#8722;)?\s?\d+(?:[.,]\d+)?\s*(?:<\/(?:span|i|b|em|strong)>\s*)*<\/\1>(?!\s*[/⁄]\s*<(?:sub\b|span[^>]*\bsub)))/gi;
+const SUBSCRIPT =
+  /<sub\b[^>]*>[^<]*<\/sub>|<span\b[^>]*\bclass="[^"]*\bsub(?:script)?\b[^>]*>[^<]*<\/span>/gi;
+const UNIT = '(?:[cdkmnµμN]?m|k?g|min|mol|h|s)';
+// A number, a lone letter, a unit or a ratio of units. A longer word carries a note.
+const POWER_BASE = new RegExp(`(?:\\d|(?<!\\p{L})(?:\\p{L}|${UNIT})|\\(${UNIT}/${UNIT}\\))$`, 'u');
+
+/**
+ * Writes numeric powers as `10^25`: dropping the tag alone turns 10²⁵ into the
+ * number 1025. Footnote references, ordinals and subscripts stay as they are.
+ */
+function markPowers(html: string): string {
+  return html.replace(
+    SUPERSCRIPT_NUMBER,
+    (match, tag: string, attrs: string, sign: string | undefined, at: number) => {
+      if (/note/i.test(attrs)) return match;
+      if (tag.toLowerCase() === 'span' && !/\bsuper(?:script)?\b/i.test(attrs)) return match;
+      // The base ends right before the tag. A window keeps this linear on large acts.
+      const before = html.slice(Math.max(0, at - 300), at).replace(SUBSCRIPT, '\n');
+      if (/<a\b[^>]*>(?:(?!<\/a>)[^])*$/i.test(before)) return match;
+      const base = before.replace(/<[^>]*>/g, (t) =>
+        BLOCK_TAG.test(t) || /^<br/i.test(t) ? '\n' : '',
+      );
+      const text = decodeHTMLStrict(base);
+      // Signed powers also occur after compound units (Jmol, μScm) and
+      // parenthesized variables. An unsigned number after °C can be a note.
+      if (sign && /[\p{L})]$/u.test(text)) return '^';
+      return POWER_BASE.test(text) && !/°[CF]$/.test(text) ? '^' : match;
+    },
+  );
+}
+
 /**
  * Strips tags until a pass changes nothing, so a tag split by another tag
  * (`<scr<script>ipt>` → one pass removes the inner `<script>`, leaving
@@ -22,7 +57,7 @@ const TAG_STRIPPERS: RegExp[] = [
  */
 function stripTags(html: string): string {
   // Reserve CR for block boundaries so source newlines remain distinguishable.
-  const source = html.replace(/\r\n?/g, '\n');
+  const source = markPowers(html.replace(/\r\n?/g, '\n'));
   let text = source;
   for (;;) {
     const before = text;
@@ -340,15 +375,26 @@ function paragraphSequence(markers: ParagraphMarker[], inline: boolean): Paragra
   return inline && !consecutive ? [] : result;
 }
 
-/** Competing layouts must stay separate: a summary or list can also start at 1. */
-function paragraphMarkers(lines: string[], opinion: boolean): Map<number, ParagraphMarker> {
+/** Shorter dotted lists in the grounds are submissions or quotations (61964CJ0021). */
+const MIN_DOTTED_PARAGRAPHS = 10;
+
+/**
+ * Competing layouts must stay separate: a summary or list can also start at 1.
+ * `grounds` tells whether a line belongs to the grounds of a judgment.
+ */
+function paragraphMarkers(
+  lines: string[],
+  opinion: boolean,
+  grounds: (line: number) => boolean,
+): Map<number, ParagraphMarker> {
   const bare: ParagraphMarker[] = [];
   const inline: ParagraphMarker[] = [];
   const dotted: ParagraphMarker[] = [];
   const brackets: ParagraphMarker[] = [];
   const standalone = new Map<number, number>();
   for (const [i, line] of lines.entries()) {
-    const match = /^(\s*)([1-9]\d{0,3})(?!\d)(.*)$/u.exec(line);
+    // A section numeral can share the line with its first paragraph (61976CV0001).
+    const match = /^(\s*(?:[IVX]+\s+(?=\d+\s+\p{L}))?)([1-9]\d{0,3})(?!\d)(.*)$/u.exec(line);
     if (!match) continue;
     const number = Number(match[2]);
     const marker = { number, line: i, labelStart: match[1].length };
@@ -360,7 +406,7 @@ function paragraphMarkers(lines: string[], opinion: boolean): Map<number, Paragr
       if (number <= 31 && /^\s+\p{L}+\s+\d{4}(?:\s*\(.*\))?$/u.test(rest)) continue;
       // Legacy judgments include both "1 By order" and "1BY ORDER".
       inline.push(marker);
-    } else if (opinion && /^\s*\.(?:\s|$)/.test(rest)) {
+    } else if ((opinion || grounds(i)) && /^\s*\.(?:\s|$)/.test(rest)) {
       dotted.push(marker);
       if (rest.trim() === '.' && !standalone.has(number)) standalone.set(number, i);
     } else if (opinion && /^\)\s/.test(rest)) {
@@ -369,18 +415,28 @@ function paragraphMarkers(lines: string[], opinion: boolean): Map<number, Paragr
   }
 
   // Prefer standalone "N." to the contents (#112), unless these markers
-  // belong to a short list after the actual opinion (62002CC0385).
-  const preferred = dotted.filter(({ number, line }) => (standalone.get(number) ?? line) === line);
+  // belong to a short list after the actual opinion (62002CC0385) or are
+  // isolated quotations in an opinion with "N. Text" paragraphs (62002CC0414).
+  const isBody = standalone.size * 2 > new Set(dotted.map(({ number }) => number)).size;
+  const preferred = isBody
+    ? dotted.filter(({ number, line }) => (standalone.get(number) ?? line) === line)
+    : [];
   const prefix = latestSequence(inline);
   const start = prefix.length > 1 ? inline.indexOf(prefix[0]) : 0;
-  const layouts = [
-    latestSequence(preferred),
-    latestSequence(dotted),
+  const longest = (layouts: ParagraphMarker[][]): ParagraphMarker[] =>
+    layouts.reduce((a, b) => (a.length >= b.length ? a : b));
+  const dottedBody = longest([latestSequence(preferred), latestSequence(dotted)]);
+  const other = longest([
     paragraphSequence(bare, false),
     paragraphSequence(inline.slice(start), true),
     paragraphSequence(brackets, true),
-  ];
-  const best = layouts.reduce((a, b) => (a.length >= b.length ? a : b));
+  ]);
+  // A judgment uses dotted paragraphs only if it has no others (62004TJ0276).
+  const best = opinion
+    ? longest([dottedBody, other])
+    : other.length || dottedBody.length < MIN_DOTTED_PARAGRAPHS
+      ? other
+      : dottedBody;
   return new Map(best.map((marker) => [marker.line, marker]));
 }
 
@@ -405,26 +461,39 @@ function subtitleAfter(lines: string[], i: number): string {
 }
 
 /**
- * A quoted ruling can repeat an entire run of numbers (62016CJ0611). Cellar
- * anchors only the ruling's own paragraphs. Mark the digits before stripping
- * tags and verify that stripping produced the exact text served by fetch.
+ * Lines of the plain text that start where one of `starts` ends in the markup.
+ * Marks these places before stripping tags and verifies that stripping still
+ * produces the exact text served by fetch. Otherwise the result is empty.
  */
-function anchoredParagraphs(raw: string, plain: string): Map<number, ParagraphMarker> | undefined {
+function markedLines(raw: string, plain: string, ...starts: RegExp[]): number[] {
+  const tagged = starts.reduce((text, re) => text.replace(re, '$&\uE000'), raw);
+  if (tagged === raw) return [];
+  const marked = stripHtml(tagged);
+  if (marked.replaceAll('\uE000', '') !== plain) return [];
+  return marked.split('\n').flatMap((line, i) => (/^\s*\uE000/.test(line) ? [i] : []));
+}
+
+/**
+ * A quoted ruling can repeat an entire run of numbers (62016CJ0611). Cellar
+ * anchors only the ruling's own paragraphs.
+ */
+function anchoredParagraphs(
+  raw: string,
+  plain: string,
+  lines: string[],
+): Map<number, ParagraphMarker> | undefined {
   // Legacy C01 paragraphs use named anchors. S01 headnotes repeat their names.
   // Read the displayed number: in 62021TJ0360, point1 is paragraph 2.
-  const tagged = raw
-    .replace(/(<p\b[^>]*\sid="point([1-9]\d{0,3})"[^>]*>\s*)(?=\2(?!\d))/gi, '$1\uE000')
-    .replace(
-      /(<p class="C01Point(?:numerote)?AltN">\s*<a name="point\d+">)(?=[1-9]\d{0,3}(?!\d))/gi,
-      '$1\uE000',
-    );
-  if (tagged === raw) return;
-  const marked = stripHtml(tagged);
-  if (marked.replaceAll('\uE000', '') !== plain) return;
+  const anchored = markedLines(
+    raw,
+    plain,
+    /<p\b[^>]*\sid="point([1-9]\d{0,3})"[^>]*>\s*(?=\1(?!\d))/gi,
+    /<p class="C01Point(?:numerote)?AltN">\s*<a name="point\d+">(?=[1-9]\d{0,3}(?!\d))/gi,
+  );
   const points = new Map<number, ParagraphMarker>();
   let previous = 0;
-  for (const [line, text] of marked.split('\n').entries()) {
-    const match = /^(\s*)\uE000(\d+)/.exec(text);
+  for (const line of anchored) {
+    const match = /^(\s*)(\d+)/.exec(lines[line]);
     if (!match) continue;
     const number = Number(match[2]);
     if (number <= previous) return;
@@ -433,6 +502,30 @@ function anchoredParagraphs(raw: string, plain: string): Map<number, ParagraphMa
   }
   return points.size ? points : undefined;
 }
+
+/**
+ * Legacy judgments anchor their grounds ("MO") and operative part ("DI") in
+ * every language. Dotted numbers outside the grounds are headnotes or orders.
+ */
+function groundsOf(raw: string, plain: string): (line: number) => boolean {
+  const first = (name: string): number | undefined =>
+    markedLines(
+      raw,
+      plain,
+      new RegExp(`<a\\b[^>]*\\bname="${name}"[^>]*>(?:\\s|<[^>]*>)*(?=[^\\s<])`, 'i'),
+    )[0];
+  const start = first('MO') ?? Infinity;
+  const end = first('DI') ?? Infinity;
+  return (line) => line > start && line < end;
+}
+
+/**
+ * Contents and correlation tables name articles and annexes in cells of their
+ * own (32022L2555, 32004L0018). OJ markup gives these a table class, while a
+ * heading inside a layout table keeps its heading class.
+ */
+const TABLE_TEXT =
+  /<(?:p\b[^>]*\bclass="(?:oj-)?(?:tbl-\w+|ti-tbl|toc-item)"|td\b[^>]*\bclass="oj-[^"]*")[^>]*>(?:\s|<(?:span|a|i|b|em|strong)\b[^>]*>)*(?=[^\s<])/gi;
 
 /**
  * Extracts headings from the plain text that `eurlex_fetch` passes to
@@ -452,14 +545,24 @@ export function parseOutline(
   if (opts.numberedParagraphs) {
     // Quotes can outnumber the real paragraphs in an extract. Never fill
     // gaps in an anchored outline with numbers inferred from the text.
-    markers = opts.raw ? anchoredParagraphs(opts.raw, plainText) : undefined;
-    markers ??= paragraphMarkers(lines, opts.numberedParagraphs === 'opinion');
+    const { raw } = opts;
+    markers = raw ? anchoredParagraphs(raw, plainText, lines) : undefined;
+    markers ??= paragraphMarkers(
+      lines,
+      opts.numberedParagraphs === 'opinion',
+      raw ? groundsOf(raw, plainText) : (): boolean => false,
+    );
   }
+  // Headings between the paragraphs of a ruling belong to a quoted act.
+  const numbered = [...(markers?.keys() ?? [])];
+  const [firstParagraph, lastParagraph] = [numbered[0] ?? Infinity, numbered.at(-1) ?? -1];
+  const tableLines = new Set(opts.raw ? markedLines(opts.raw, plainText, TABLE_TEXT) : []);
   const entries: OutlineEntry[] = [];
   let offset = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const h = matchHeading(line);
+    const quoted = tableLines.has(i) || (i > firstParagraph && i < lastParagraph);
+    const h = quoted ? null : matchHeading(line);
     if (h) {
       // Word-headings take precedence and are detected regardless of the flag.
       entries.push({

@@ -58,9 +58,23 @@ export function mergeEffectDates(base: MetadataResult, typed: EffectDate[] | nul
     .filter((d) => !typedDates.has(d.date))
     .map((d) => ({ date: d.date, type: 'unknown', note: null }));
   const dates_effect = [...typed.map((d) => ({ ...d })), ...sparqlOnly].sort(compareEffectDates);
+  // Only fall back to the heuristic across dates that remain unclassified
+  // (`unknown`) — a date explicitly typed as application / partial_application
+  // by the notice must never be emitted as `date_entry_into_force`.
+  const classifiedNonEvDates = new Set(
+    typed.filter((d) => d.type !== 'unknown').map((d) => d.date),
+  );
+  const unclassifiedDates = [
+    ...new Set(
+      dates_effect
+        .filter((d) => d.type === 'unknown' && !classifiedNonEvDates.has(d.date))
+        .map((d) => d.date),
+    ),
+  ];
   return {
     ...base,
-    date_entry_into_force: entryIntoForce?.date ?? base.date_entry_into_force,
+    date_entry_into_force:
+      entryIntoForce?.date ?? selectEntryIntoForce(unclassifiedDates, base.date_document),
     date_application: application?.date ?? null,
     dates_effect,
   };

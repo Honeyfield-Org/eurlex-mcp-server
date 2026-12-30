@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { CellarClient } from '../../src/services/cellarClient.js'
 import { handleEurlexFetch } from '../../src/tools/fetch.js'
+import { handleEurlexSparql } from '../../src/tools/sparql.js'
 import { handleEurlexStructure } from '../../src/tools/structure.js'
 
 describe('Cellar search and document regressions', () => {
@@ -34,6 +35,20 @@ describe('Cellar search and document regressions', () => {
     expect(expected.size).toBe(10)
     const hits = await client.eurovocQuery('http://eurovoc.europa.eu/3030', 'any', 'ENG', 10)
     expect(hits.map(({ celex, date }) => [celex, date])).toEqual([...expected])
+  }, 100_000)
+
+  it('resolves Regionalpolitik across languages despite case variants on the same URI', async () => {
+    expect(await client.resolveEurovocConcept('Regionalpolitik', 'ENG')).toEqual({
+      uri: 'http://eurovoc.europa.eu/2515',
+      label: expect.stringMatching(/^regionalpolitik$/i),
+      match: 'cross_language_exact',
+    })
+  }, 100_000)
+
+  it('never expands AI to AIDS', async () => {
+    const concept = await client.resolveEurovocConcept('AI', 'ENG')
+    // A future preferred label could be an exact match.
+    if (concept) expect(concept.label?.toLowerCase()).toBe('ai')
   }, 100_000)
 
   it('resolves artificial intelligence and finds the AI Act with either URI scheme', async () => {
@@ -83,5 +98,48 @@ describe('Cellar search and document regressions', () => {
       .structuredContent!
     expect(last.content).toContain('2019/818')
     expect(last.next_offset).toBeNull()
+  }, 60_000)
+
+  it('matches titles containing NBSP with regular ASCII spaces and returns identical CELEX IDs (A10)', async () => {
+    const opts = {
+      resource_type: 'REG',
+      language: 'ENG',
+      limit: 10,
+      date_from: '2012-12-12',
+      date_to: '2012-12-12',
+    }
+    const ascii = await client.sparqlQuery(
+      'Regulation (EU) No 1215/2012 of the European Parliament',
+      opts,
+    )
+    const nbsp = await client.sparqlQuery(
+      'Regulation (EU) No\u00A01215/2012 of the European Parliament',
+      opts,
+    )
+    expect(ascii.results.map((r) => r.celex)).toContain('32012R1215')
+    expect(ascii.results.map((r) => r.celex)).toEqual(nbsp.results.map((r) => r.celex))
+  }, 60_000)
+
+  it('keeps broad multi-word title search fast without timing out (A10)', async () => {
+    const { results } = await client.sparqlQuery('data protection', {
+      resource_type: 'REG',
+      language: 'ENG',
+      limit: 5,
+    })
+    expect(results.length).toBeGreaterThan(0)
+  }, 60_000)
+
+  it('places automatic LIMIT before trailing VALUES and allows ?service variables live (A15)', async () => {
+    const res = await handleEurlexSparql({
+      // Cellar returns zero bindings for an empty WHERE even with a valid LIMIT.
+      // Anchor VALUES to a known work to check both syntax and returned data.
+      query: `SELECT ?service WHERE {
+        ?work <http://publications.europa.eu/ontology/cdm#resource_legal_id_celex> ?service .
+      } VALUES ?service { "32016R0679"^^<http://www.w3.org/2001/XMLSchema#string> }`,
+    })
+    expect(res.isError).toBeFalsy()
+    expect(res.structuredContent?.limit_added).toBe(true)
+    expect(res.structuredContent?.row_count).toBe(1)
+    expect(res.structuredContent?.bindings).toMatchObject([{ service: { value: '32016R0679' } }])
   }, 60_000)
 })
