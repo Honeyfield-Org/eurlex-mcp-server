@@ -351,8 +351,9 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   directly as `"…"^^xsd:string` / `"…"^^xsd:anyURI` (or typed `VALUES`).
 - **Title search is substring, not tokenized full-text** — for "documents about
   X" where X may not be in the title, use `eurlex_by_eurovoc`. For phrases,
-  check up to six distinct words before running the more expensive whitespace
-  normalization. Always match the entire normalized phrase in order.
+  check up to three distinct words before normalizing whitespace. Prefer
+  identifiers and longer words. Five or more prefilters caused timeouts on
+  long regulation titles. Always match the entire normalized phrase in order.
 - **CELEX sectors this server touches**: `3` = secondary legislation,
   `5` = preparatory documents, `6` = case law, `7` = national transposition (NIM), `1` = treaties, `E` = EFTA documents. `eurlex_consolidated`
   requires a sector-3 CELEX; `eurlex_case_law` a sector-6; NIMs carry sector-7.

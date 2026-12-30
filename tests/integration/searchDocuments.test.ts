@@ -129,6 +129,16 @@ describe('Cellar search and document regressions', () => {
     expect(results.length).toBeGreaterThan(0)
   }, 60_000)
 
+  it('finds the cableway regulation by a long title phrase without date filters', async () => {
+    // Five literal prefilters caused this query to time out on Cellar (#140).
+    const { results } = await client.sparqlQuery('cableway installations and repealing Directive', {
+      resource_type: 'REG',
+      language: 'ENG',
+      limit: 50,
+    })
+    expect(results.map(({ celex }) => celex)).toContain('32016R0424')
+  }, 100_000)
+
   it('places automatic LIMIT before trailing VALUES and allows ?service variables live (A15)', async () => {
     const res = await handleEurlexSparql({
       // Cellar returns zero bindings for an empty WHERE even with a valid LIMIT.

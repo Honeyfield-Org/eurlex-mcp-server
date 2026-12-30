@@ -569,12 +569,11 @@ export class CellarClient {
     if (!normalizedQuery.includes(' ')) {
       whereLines.push(`    FILTER(CONTAINS(LCASE(STR(?title)), LCASE("${escaped}")))`);
     } else {
-      // Prefer identifiers and topic words near the end. Bound the number
-      // of filters for long inputs. Only the full phrase decides the match.
+      // Prefer identifiers and long words anywhere in the phrase. Five or
+      // more prefilters caused 30s timeouts on Cellar for long REG titles.
       const filters = [...new Set(escaped.split(' ').filter(Boolean))]
-        .reverse()
-        .sort((a, b) => Number(/\d/.test(b)) - Number(/\d/.test(a)))
-        .slice(0, 6)
+        .sort((a, b) => Number(/\d/.test(b)) - Number(/\d/.test(a)) || b.length - a.length)
+        .slice(0, 3)
         .map((word) => `CONTAINS(LCASE(STR(?title)), LCASE("${word}"))`);
       // Alternation (not a [...] class) for multi-byte UTF-8 spaces so
       // byte-oriented PCRE builds still match exact UTF-8 sequences.

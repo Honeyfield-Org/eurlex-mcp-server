@@ -651,11 +651,29 @@ describe('buildSparqlQuery() – whitespace variants (A10)', () => {
     expect(sparql).toContain('LCASE("waste and waste water")')
   })
 
-  it('WS8 – bounds the prefilters for long titles without truncating the phrase', () => {
-    const query = '1215/2012 of the European Parliament and of the Council on jurisdiction'
-    const sparql = client.buildSparqlQuery({ ...base, query })
-    expect(sparql.match(/CONTAINS\(LCASE\(STR\(\?title\)\)/g)).toHaveLength(6)
-    expect(sparql).toContain('LCASE("1215/2012")')
-    expect(sparql).toContain(`LCASE("${query}")`)
+  it.each([
+    {
+      query: '1215/2012 of the European Parliament and of the Council on jurisdiction',
+      token: '1215/2012',
+    },
+    { query: 'appliances burning gaseous fuels and repealing Directive', token: 'appliances' },
+    { query: 'cableway installations and repealing Directive', token: 'installations' },
+    {
+      query: 'gas appliances in the territory of the Member States of the European Union',
+      token: 'appliances',
+    },
+  ])('WS8 – bounds prefilters and keeps the full phrase for $query', ({ query, token }) => {
+    const sparql = client.buildSparqlQuery({
+      query,
+      resource_type: 'REG',
+      language: 'ENG',
+      limit: 50,
+    })
+    const [guards, phrase] = sparql.split(' && CONTAINS(LCASE(REPLACE(STR(?title),')
+    const filters = guards.match(/CONTAINS\(LCASE\(STR\(\?title\)\)/g) ?? []
+    expect(filters.length).toBeLessThanOrEqual(3)
+    expect(guards).toContain(`CONTAINS(LCASE(STR(?title)), LCASE("${token}"))`)
+    expect(guards).not.toMatch(/LCASE\("(?:and|in|of|on|the)"\)/)
+    expect(phrase).toContain(`LCASE("${query}")))`)
   })
 })
