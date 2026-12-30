@@ -438,30 +438,56 @@ function paragraphSequence(markers: ParagraphMarker[], inline: boolean): Paragra
 const MIN_DOTTED_PARAGRAPHS = 10;
 
 // A quoted provision can contain the next expected number (62008CJ0075).
-// Only skip complete block quotations. An unmatched opening mark must not
-// hide the rest of the judgment.
+// Track the outer quotation across nested passages (62007CJ0203).
 function quotedLines(lines: string[], grounds: (line: number) => boolean): Set<number> {
   // 62007CJ0303 uses a left single quote at both ends of a passage.
   const endings: Record<string, string> = { '‘': '’‘', '«': '»', '“': '”', '„': '“' };
   const quoted = new Set<number>();
   let start = -1;
-  let close = '';
+  let open = '';
   for (const [i, line] of lines.entries()) {
     if (!grounds(i)) continue;
     const text = line.trim();
-    const end = endings[text[0]];
-    if (end && text.length > 1) {
+    if (!open && endings[text[0]] && text.length > 1) {
       start = i;
-      close = end;
+      open = text[0];
     }
-    if (!close) continue;
-    const last = text.replace(/[.,;:!?]$/, '').at(-1);
-    if (last && close.includes(last)) {
-      for (let j = start; j <= i; j++) quoted.add(j);
-      close = '';
-    }
+    if (!open) continue;
+    // A parenthetical attribution can follow the closing mark.
+    const tail = text.replace(/[.,;:!?]$/, '').replace(/ \([^()]*\)$/, '');
+    const last = tail.at(-1);
+    if (!last || !endings[open].includes(last)) continue;
+    // An inline pair within a quotation closes only itself (62006CJ0341 DEU).
+    const before = tail.slice(i === start ? 1 : 0, -1);
+    if (before.lastIndexOf(open) > before.lastIndexOf(last)) continue;
+    for (let j = start; j <= i; j++) quoted.add(j);
+    open = '';
   }
   return quoted;
+}
+
+function dottedJudgment(markers: ParagraphMarker[], quoted: Set<number>): ParagraphMarker[] {
+  const outside = new Set<number>();
+  for (const { line, number } of markers) {
+    if (!quoted.has(line)) outside.add(number);
+  }
+
+  const body: ParagraphMarker[] = [];
+  let confirmed = 0;
+  for (const marker of markers) {
+    const { number, line } = marker;
+    const inQuote = quoted.has(line);
+    // A numbered subheading can precede paragraph 1 (62006TJ0170).
+    if (number === 1 && body.length === 1 && !inQuote) body[0] = marker;
+    if (number !== body.length + 1) continue;
+    // An unclosed quote can run into a later inline quote (62007CJ0337).
+    // Bridge a gap only when the number has no unquoted counterpart.
+    // A quoted list alone must never start or extend the outline.
+    if (inQuote && (!body.length || outside.has(number))) continue;
+    body.push(marker);
+    if (!inQuote) confirmed = body.length;
+  }
+  return body.slice(0, confirmed);
 }
 
 /**
@@ -522,12 +548,7 @@ function paragraphMarkers(
     const quoted = quotedLines(lines, grounds);
     // Undotted numbers may themselves be a quotation (62006CJ0373).
     if (best.every(({ line }) => quoted.has(line))) {
-      // Headnotes and orders were already excluded by the grounds anchors.
-      // Keep the first occurrence so later lists cannot replace real paragraphs.
-      const body: ParagraphMarker[] = [];
-      for (const marker of dotted) {
-        if (marker.number === body.length + 1 && !quoted.has(marker.line)) body.push(marker);
-      }
+      const body = dottedJudgment(dotted, quoted);
       if (body.length >= MIN_DOTTED_PARAGRAPHS) best = body;
     }
   }

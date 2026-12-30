@@ -524,6 +524,9 @@ describe('parseOutline() — audit 2026-12-30', () => {
   it.each([
     ['62008CJ0075', '<p>‘1. Scope</p><p>2. Notice</p><p>3. Criteria</p><p>4. Access’</p>'],
     ['62006CJ0373', '<p>‘105 First</p><p>…</p><p>108 Next</p><p>109 Also</p><p>110 Finally</p><p>134 Costs’</p>'],
+    ['62007CJ0203', '<p>‘2. Background</p><p>3. Terms</p><p>“Each partner pays.”</p><p>4. Costs’</p>'],
+    ['62006CJ0341 DEU', '<p>„Die Gründe:</p><p>Es gilt „der Marktpreis“ (Randnr. 62).</p><p>4. Kosten“.</p>'],
+    ['trailing attribution', '<p>‘3. Scope</p><p>4. Access’ (emphasis added).</p>'],
   ])('A12 – keeps dotted judgment offsets across a numbered quotation (%s)', (_, quote) => {
     const grounds = list(12, 'Finding').replace('<p>4.', quote + '<p>4.')
     const { plain, entries } = outline(judgment(grounds), true)
@@ -531,6 +534,48 @@ describe('parseOutline() — audit 2026-12-30', () => {
       Array.from({ length: 12 }, (_, i) => [
         `Paragraph ${i + 1}`, plain.indexOf(`${i + 1}. Finding`),
       ]),
+    )
+  })
+
+  it('A12 – a quoted list alone cannot create a judgment outline', () => {
+    const quote = `<p>‘The following conditions apply:</p>${list(12, 'Condition')}<p>End of list.’</p>`
+    expect(outline(judgment(quote), true).labels).toEqual([])
+  })
+
+  it('A12 – a quoted list cannot extend the judgment with the next two numbers', () => {
+    const quote = '<p>‘The remaining conditions are:</p><p>13. Notice</p><p>14. Access.’</p>'
+    const { labels } = outline(judgment(list(12, 'Finding') + quote), true)
+    expect(labels).toEqual(Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1}`))
+  })
+
+  it('A12 – keeps paragraphs between an unclosed list and a later block quote (62006CJ0511)', () => {
+    const grounds = list(12, 'Finding')
+      .replace('<p>4.', '<p>‘Fines imposed:</p><p>(a) EUR 500</p><p>4.')
+      .replace('<p>6.', '<p>‘Terms:</p><p>6. Payment.’</p><p>6.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries.map((e) => e.offset)).toEqual(
+      Array.from({ length: 12 }, (_, i) => plain.indexOf(`${i + 1}. Finding`)),
+    )
+  })
+
+  it('A12 – keeps paragraphs after an unclosed quotation and a later inline quote (62007CJ0337)', () => {
+    const grounds = list(23, 'Finding')
+      .replace('<p>19.', '<p>‘(1) Does the rule apply?</p><p>The first question</p><p>19.')
+      .replace('22. Finding', '22. Finding about the ‘labour force’.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries.map((e) => e.offset)).toEqual(
+      Array.from({ length: 23 }, (_, i) => plain.indexOf(`${i + 1}. Finding`)),
+    )
+  })
+
+  it.each([
+    ['62006TJ0042', '<p>1.&nbsp;The Protocol on Privileges and Immunities</p>'],
+    ['62006TJ0170', '<p>1. Legal background</p><p>Regulation No 1/2003</p>'],
+  ])('A12 – skips a numbered subheading before paragraph 1 (%s)', (_, heading) => {
+    const grounds = heading + list(12, 'Finding').replace('<p>8.', '<p>1. The first plea</p><p>8.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries.map((e) => e.offset)).toEqual(
+      Array.from({ length: 12 }, (_, i) => plain.indexOf(`${i + 1}. Finding`)),
     )
   })
 

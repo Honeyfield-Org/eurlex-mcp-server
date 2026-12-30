@@ -183,6 +183,23 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
     ['61976CV0001', 22, 1, ['1 THE OBJECT OF THE SYSTEM']], // A12
     ['62007CJ0303', 77, 77, ['77. Since these proceedings']],
     ['62006CJ0373', 48, 1, ['1. By their appeals']],
+    // Unclosed quotations used to hide these paragraphs and everything after them.
+    ['62007CJ0337', 65, 19, ['19. By its first and second questions']],
+    ['62006CJ0510', 153, 27, ['27. On 21 December 2001 ADM']],
+    ['62006CJ0511', 167, 26, ['26. In the contested decision']],
+    // A numbered subheading precedes the first paragraph.
+    ['62006TJ0042', 125, 1, ['1. Article 9 of the Protocol']],
+    ['62006TJ0170', 206, 1, ['1. Council Regulation (EC) No 1/2003']],
+    // Nested quotations repeat numbers with and without a full stop.
+    ['62007CJ0295', 113, 3, ['3. In communication 2003/C 110/08']],
+    ['62006CJ0341', 166, 25, ['25. Next, the Court considered']],
+    ['62007CJ0203', 69, 11, [
+      '11. By application lodged at the Registry',
+      '12. By order of 8 June 2004',
+      '13. By the judgment under appeal',
+      '14. After holding in paragraph 74',
+      '15. The Court of First Instance proceeded',
+    ]],
     // The quoted directive repeats numbers 2–6, so the count alone can still be correct.
     ['62008CJ0075', 67, 2, [
       '2. The reference has been made',
@@ -205,6 +222,15 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
       const { offset } = outline[first - 1 + i]
       expect(plain.slice(offset, offset + text.length)).toBe(text)
     }
+  }, 60_000)
+
+  it('62006CJ0341 in DEU lists its own paragraphs only despite a nested quote and citation', async () => {
+    const input = { celex_id: '62006CJ0341', language: 'DEU' }
+    const result = await handleEurlexStructure(input)
+    const plain = await sharedCellarClient.fetchDocument(input.celex_id, input.language, 'plain')
+    const { outline, total_headings } = result.structuredContent!
+    expect(total_headings).toBe(166)
+    expect(plain.slice(outline[3].offset)).toMatch(/^4\. In den Randnrn\. 19 bis 23/)
   }, 60_000)
 
   it('lists no quoted articles or headnotes as headings of a judgment (A11, A12)', async () => {
