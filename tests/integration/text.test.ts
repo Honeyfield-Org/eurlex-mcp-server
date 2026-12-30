@@ -138,6 +138,9 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
     ['62004CC0346', 'DEU', '9. März 2006(1)'],
     ['62008CC0203', 'SWE', '17 december 2009(1)'],
     ['62008CC0203', 'ITA', '17 dicembre 2009 (1)'],
+    ['62005CC0222', 'ITA', '1° marzo 2007 (1)'],
+    ['62005CC0363', 'MLT', '1 ta’ Marzu 2007(1)'],
+    ['62005CC0305', 'BUL', '14 декември 2006 година(1)'],
   ] as const)('%s in %s keeps one note after an entity-encoded date', async (id, language, date) => {
     const plain = await sharedCellarClient.fetchDocument(id, language, 'plain')
     expect(plain).toContain(date)

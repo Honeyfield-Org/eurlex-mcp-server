@@ -1,6 +1,8 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { decodeHTMLStrict } from 'entities';
 
+import { EU_LANGUAGES } from './languages.js';
+
 // A single line of legacy HTML can hold a whole directive (#112). Keep block
 // boundaries without splitting inline markup inside a name or an article label.
 const BLOCK_TAG = /^<\/?(?:p|div|hr|h[1-6]|li|dt|dd|tr|th|td|table|section|article)(?=[\s/>])/i;
@@ -19,19 +21,52 @@ const TAG_STRIPPERS: RegExp[] = [
 const REPEATED_NOTE =
   /(<sup\b[^>]*>)\s*(\d+)\s*(?=<\/sup>\s*\(\s*<a\b[^>]*\shref=["']#Footnote\2["'][^>]*>\s*\2\s*<\/a>\s*\))/gi;
 
+// "10 times 2000" has the shape of a date but may end in a real power.
+// Build the month vocabulary only when a repeated note follows a candidate date.
+let monthNames: Set<string> | undefined;
+function isMonth(word: string): boolean {
+  if (!monthNames) {
+    // Older Estonian and Latvian opinions use inflections absent from Intl dates.
+    monthNames = new Set(
+      `jaanuaril veebruaril märtsil aprillil mail juunil juulil augustil
+       septembril oktoobril novembril detsembril
+       janvārī februārī martā aprīlī maijā jūnijā jūlijā augustā
+       septembrī oktobrī novembrī decembrī`.split(/\s+/),
+    );
+    for (const { iso } of EU_LANGUAGES) {
+      // Include the day so inflected month names such as Finnish "joulukuuta" match.
+      const format = new Intl.DateTimeFormat(iso, {
+        day: 'numeric',
+        month: 'long',
+        timeZone: 'UTC',
+      });
+      for (let i = 0; i < 12; i++) {
+        const month = format.formatToParts(Date.UTC(2000, i, 1)).find((p) => p.type === 'month');
+        if (month) monthNames.add(month.value.toLowerCase());
+      }
+    }
+  }
+  return monthNames.has(word.toLowerCase());
+}
+
+// Capture the month in day-first dates and in Hungarian and Latvian year-first dates.
+const NOTE_DATES = [
+  /\b\d{1,2}(?:er|ης|[°º])?\.?\s+(?:(?:de|päivänä|ta['’])\s+)?(\p{L}+)\.?\s+(?:de\s+)?(?:19|20)\d{2}(?:\s+година)?$/iu,
+  /\b(?:19|20)\d{2}\.\s+(\p{L}+)\s+\d{1,2}\.$/iu,
+  /\b(?:19|20)\d{2}\.\s+gada\s+\d{1,2}\.\s+(\p{L}+)$/iu,
+];
+
 function deduplicateDateNotes(html: string): string {
   return html.replace(REPEATED_NOTE, (match, tag: string, _number: string, at: number) => {
     // Decode only the context for matching (M&auml;rz, &nbsp;). Keep the
     // source encoded until stripHtml decodes the final text once.
     const context = stripMarkup(html.slice(Math.max(0, at - 300), at));
     const before = decodeHTMLStrict(context.slice(context.lastIndexOf('\r') + 1)).trimEnd();
-    // A year alone could be part of a power like 1.2000^2. Require the
-    // day and month as well, including year-first Hungarian and Latvian dates.
-    const dayFirst =
-      /\b\d{1,2}(?:er|ης)?\.?\s+(?:(?:de|päivänä)\s+)?\p{L}{3,}\.?\s+(?:de\s+)?(?:19|20)\d{2}$/iu;
-    const yearFirst =
-      /\b(?:19|20)\d{2}\.\s+(?:\p{L}{3,}\s+\d{1,2}\.|gada\s+\d{1,2}\.\s+\p{L}{3,})$/iu;
-    return dayFirst.test(before) || yearFirst.test(before) ? tag : match;
+    for (const pattern of NOTE_DATES) {
+      const month = pattern.exec(before)?.[1];
+      if (month && isMonth(month)) return tag;
+    }
+    return match;
   });
 }
 

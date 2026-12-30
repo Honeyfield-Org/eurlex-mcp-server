@@ -200,6 +200,12 @@ describe('stripHtml() — numeric powers (audit 2026-12-30, A01)', () => {
     ['9. M&auml;rz 2006', '9. März 2006(1)'], // 62004CC0346 DEU
     ['9&#951;&#962; Μαρτίου 2006&nbsp;', '9ης Μαρτίου 2006 (1)'], // 62004CC0346 ELL
     ['1<SUP>er</SUP> mars 2007&nbsp;', '1er mars 2007 (1)'],
+    ['1&deg; marzo 2007&nbsp;', '1° marzo 2007 (1)'], // 62005CC0222 ITA
+    ['1&ordm; marzo 2007&nbsp;', '1º marzo 2007 (1)'], // 62005CC0363 ITA
+    ['17 ta&#8217; Di&#267;embru 2009&nbsp;', '17 ta’ Diċembru 2009 (1)'], // 62008CC0203 MLT
+    ['1 ta&#8217; Marzu 2007', '1 ta’ Marzu 2007(1)'], // 62005CC0363 MLT
+    ["1 ta' Marzu 2007", "1 ta' Marzu 2007(1)"],
+    ['14 декември 2006 година', '14 декември 2006 година(1)'], // 62005CC0305 BUL
     ['8&nbsp;June&nbsp;2006', '8 June 2006(1)'],
     ['8 June 2006&nbsp;', '8 June 2006 (1)'],
     ['9.&#160;M&#xE4;rz 2006', '9. März 2006(1)'],
@@ -216,6 +222,14 @@ describe('stripHtml() — numeric powers (audit 2026-12-30, A01)', () => {
     const note = '<SUP>1</SUP>(<A HREF="#Footnote1" NAME="Footref1">1</A>)'
     expect(stripHtml(before + note)).toBe(plain)
   })
+
+  it.each(['10 times 2000', '10 mal 2000', '5 Meter 2000', '12 values 2000'])(
+    'keeps the exponent before a matching footnote when %s is not a date',
+    (before) => {
+      const powerAndNote = '<SUP>2</SUP>(<A HREF="#Footnote2">2</A>)'
+      expect(stripHtml(before + powerAndNote)).toBe(`${before}^2(2)`)
+    },
+  )
 
   it('never makes the text longer than its markup (cache size estimate)', () => {
     const raw = '10<sup>2</sup>'

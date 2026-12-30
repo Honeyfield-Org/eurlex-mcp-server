@@ -459,7 +459,9 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   `62008CC0203`, omit the duplicate superscript only when the adjacent
   footnote link repeats its number after a date. Match dates on a decoded
   copy of the preceding text so `M&auml;rz` and `&nbsp;` work without
-  decoding the output twice. The outline and fetched pages use this same text.
+  decoding the output twice. Check the month name against EU locales and
+  their inflected forms so a power in `10 times 2000^2(2)` keeps its exponent.
+  The outline and fetched pages use this same text.
 - **General Court extracts** (`TJ` and `TO`) use `_EXT` in fetch and structure.
   Try that suffix only after a 404. Reuse the resolved CELEX for subsequent
   pages. Some original IDs also serve extracts with ECR markers or
