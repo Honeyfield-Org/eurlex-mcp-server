@@ -8,7 +8,9 @@ const celex = '52021PC0206';
 const request = vi.fn();
 let client: CellarClient;
 
-function rendition(body: string, status = 200, mime = CELLAR_SUMMARY_MIME) {
+function rendition(body: string, status = 200, mime: string | null = CELLAR_SUMMARY_MIME) {
+  // A string body would make Response supply text/plain when the header is absent.
+  if (mime === null) return new Response(new TextEncoder().encode(body), { status });
   return new Response(body, { status, headers: { 'Content-Type': mime } });
 }
 
@@ -48,12 +50,25 @@ it.each([404, 406])('keeps the language error for HTTP %i without retry', async 
   expect(request).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  'PDF documents start with %PDF-1.7 in this example.',
+  'An example PDF header follows.\n%PDF-1.7\nThe version number is 1.7.',
+])('keeps a PDF signature mentioned inside ordinary text %#', async (text) => {
+  request.mockResolvedValueOnce(rendition(text, 200, null));
+  await expect(client.fetchDocument(celex, 'ENG', 'plain')).resolves.toBe(text);
+});
+
 const invalid = [
   [206, 'text/html', 'Partial'],
   [200, 'application/pdf', '%PDF-1.7'],
+  [200, null, '%PDF-1.7\n%%EOF'],
+  [200, null, '\u0000%PDF-1.7\n%%EOF'],
+  [200, null, 'junk\n%PDF-1.7\n%%EOF'],
+  [200, 'text/plain', '%PDF-1.7\n%%EOF'],
+  [200, 'text/html', '%PDF-1.7\n%%EOF'],
 ] as const;
 
-it.each(invalid)('rejects summary HTTP %i (%s)', async (status, mime, body) => {
+it.each(invalid)('rejects summary HTTP %i (%s) case %#', async (status, mime, body) => {
   request.mockResolvedValueOnce(rendition(body, status, mime));
   await expect(client.fetchSummaryDocument(work, 'ENG')).rejects.toThrow();
   expect(request).toHaveBeenCalledTimes(1);
@@ -61,7 +76,7 @@ it.each(invalid)('rejects summary HTTP %i (%s)', async (status, mime, body) => {
 
 for (const source of ['direct', 'multipart']) {
   it.each(invalid)(
-    `rejects ${source} HTTP %i (%s) and leaves the cache empty`,
+    `rejects ${source} HTTP %i (%s) and leaves the cache empty, case %#`,
     async (status, mime, body) => {
       if (source === 'multipart') {
         const links = [1, 3].map((n) => `<a href="${work}.0001.03/DOC_${n}">Part</a>`);
@@ -72,7 +87,7 @@ for (const source of ['direct', 'multipart']) {
       request
         .mockResolvedValueOnce(rendition(body, status, mime))
         .mockResolvedValueOnce(rendition('Complete'));
-      await expect(client.fetchDocument(celex, 'ENG')).rejects.toThrow();
+      await expect(client.fetchDocument(celex, 'ENG', 'plain')).rejects.toThrow();
       await expect(client.fetchDocument(celex, 'ENG')).resolves.toBe('Complete');
       expect(request).toHaveBeenCalledTimes(source === 'multipart' ? 4 : 2);
     },

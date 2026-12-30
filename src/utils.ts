@@ -5,7 +5,7 @@ import { decodeHTMLStrict } from 'entities';
 // boundaries without splitting inline markup inside a name or an article label.
 const BLOCK_TAG = /^<\/?(?:p|div|hr|h[1-6]|li|dt|dd|tr|th|td|table|section|article)(?=[\s/>])/i;
 
-/** Tag-stripping passes applied by {@link stripTags}. End tags match through
+/** Tag-stripping passes applied by {@link stripMarkup}. End tags match through
  * `\b[^>]*>` — a browser treats `</script` (or `</style`) followed by
  * whitespace/attributes/junk up to the next `>` as the closing tag (e.g.
  * `</script\t\n bar>`), which a plain `<\/script>` literal misses. */
@@ -17,10 +17,10 @@ const TAG_STRIPPERS: RegExp[] = [
 // A superscript that holds nothing but a (signed) number. The callback in
 // markPowers decides whether the tag is a superscript and whether it is a power.
 const SUPERSCRIPT_NUMBER =
-  /<(sup|span)\b([^>]*)>(?:\s*<(?:span|i|b|em|strong)\b[^>]*>)*\s*(?=([+\-−–]|&minus;|&ndash;|&#8211;|&#8722;)?\s?\d+(?:[.,]\d+)?\s*(?:<\/(?:span|i|b|em|strong)>\s*)*<\/\1>(?!\s*[/⁄]\s*<(?:sub\b|span[^>]*\bsub)))/gi;
+  /<(sup|span)\b([^>]*)>(?:\s*<(?:span|i|b|em|strong)\b[^>]*>)*\s*(?=([+\-−–]|&minus;|&ndash;|&#8211;|&#8722;|&#x2013;|&#x2212;)?\s?\d+(?:[.,]\d+)?\s*(?:<\/(?:span|i|b|em|strong)>\s*)*<\/\1>(?!\s*[/⁄]\s*<(?:sub\b|span[^>]*\bsub)))/gi;
 const SUBSCRIPT =
   /<sub\b[^>]*>[^<]*<\/sub>|<span\b[^>]*\bclass="[^"]*\bsub(?:script)?\b[^>]*>[^<]*<\/span>/gi;
-const UNIT = '(?:[cdkmnµμN]?m|k?g|min|mol|h|s)';
+const UNIT = '(?:[cdkmnµμN]?m|k?g|min|mol|h|s|sec)';
 // A number, a lone letter, a unit or a ratio of units. A longer word carries a note.
 const POWER_BASE = new RegExp(`(?:\\d|(?<!\\p{L})(?:\\p{L}|${UNIT})|\\(${UNIT}/${UNIT}\\))$`, 'u');
 
@@ -37,10 +37,10 @@ function markPowers(html: string): string {
       // The base ends right before the tag. A window keeps this linear on large acts.
       const before = html.slice(Math.max(0, at - 300), at).replace(SUBSCRIPT, '\n');
       if (/<a\b[^>]*>(?:(?!<\/a>)[^])*$/i.test(before)) return match;
-      const base = before.replace(/<[^>]*>/g, (t) =>
-        BLOCK_TAG.test(t) || /^<br/i.test(t) ? '\n' : '',
-      );
-      const text = decodeHTMLStrict(base);
+      const text = decodeHTMLStrict(stripMarkup(before));
+      // Recognize a coefficient and variable after an operator (Bv + Cv²).
+      // A reference after an abbreviation like "Region = EU" stays a note.
+      if (/[=+×−][ \t\n\u00a0]*[A-Z][a-z]$/.test(text)) return '^';
       // Signed powers also occur after compound units (Jmol, μScm) and
       // parenthesized variables. An unsigned number after °C can be a note.
       if (sign && /[\p{L})]$/u.test(text)) return '^';
@@ -55,10 +55,7 @@ function markPowers(html: string): string {
  * `<scr...ipt>` behind) cannot survive stripHtml (CodeQL
  * js/incomplete-multi-character-sanitization).
  */
-function stripTags(html: string): string {
-  // Reserve CR for block boundaries so source newlines remain distinguishable.
-  const source = markPowers(html.replace(/\r\n?/g, '\n'));
-  let text = source;
+function stripMarkup(text: string): string {
   for (;;) {
     const before = text;
     for (const re of TAG_STRIPPERS) text = text.replace(re, '');
@@ -68,8 +65,14 @@ function stripTags(html: string): string {
       if (/^<(?:br|dt)(?=[\s/>])/i.test(tag)) return '\r\n';
       return BLOCK_TAG.test(tag) ? '\r' : '';
     });
-    if (text === before) break;
+    if (text === before) return text;
   }
+}
+
+function stripTags(html: string): string {
+  // Reserve CR for block boundaries so source newlines remain distinguishable.
+  const source = markPowers(html.replace(/\r\n?/g, '\n'));
+  let text = stripMarkup(source);
   // Fold source wraps only between text on both sides, after inline tags
   // are gone. Keep unmarked plain text and the blank lines around judgment
   // numbers at block boundaries intact (#123).

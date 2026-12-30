@@ -801,6 +801,14 @@ export class CellarClient {
     }
 
     const body = await response.text();
+    // Cellar can omit the media type or label a PDF as text. For a header
+    // after stray bytes, require the trailer too so quoted examples survive.
+    if (
+      body.trimStart().startsWith('%PDF-') ||
+      (body.slice(0, 1024).includes('%PDF-') && body.trimEnd().endsWith('%%EOF'))
+    ) {
+      throw new Error('Expected a complete text rendition. Received a PDF document.');
+    }
     if (!hasRenditionContent(body)) {
       throw new EmptyBodyError(
         'Cellar returned an empty document body. The rendition may still be generating — retry in a few seconds.',
