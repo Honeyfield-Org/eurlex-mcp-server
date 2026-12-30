@@ -142,6 +142,9 @@ describe('stripHtml() — numeric powers (audit 2026-12-30, A01)', () => {
     ['<p>10<sup>2</sup>(<a href="#eq2">2</a>)</p>', '10^2(2)'],
     ['<p>10<SUP>2</SUP>(<A HREF="#Footnote1" NAME="Footref1">1</A>)</p>', '10^2(1)'],
     ['<p>10<SUP>2</SUP>(<A HREF="#Footnote2" NAME="Footref2">2</A>)</p>', '10^2(2)'],
+    ['1.2000<SUP>2</SUP>(<A HREF="#Footnote2">2</A>)', '1.2000^2(2)'],
+    ['1,2000<SUP>2</SUP>(<A HREF="#Footnote2">2</A>)', '1,2000^2(2)'],
+    ['x = 2000<SUP>2</SUP>(<A HREF="#Footnote2">2</A>)', 'x = 2000^2(2)'],
     ['<p><i>10</i><span class="superscript">25</span> <b>m</b><span class="super">3</span></p>', '10^25 m^3'],
     ['<p>&micro;m<sup>2</sup></p>', 'µm^2'],
     // Signed powers in the English text of 32008R0440.
@@ -185,6 +188,12 @@ describe('stripHtml() — numeric powers (audit 2026-12-30, A01)', () => {
     const raw = '<P class="C36Centre">vom 17. Dezember 2009<SUP>1</SUP>' +
       '(<A HREF="#Footnote1" NAME="Footref1">1</A>)\n      </P>'
     expect(stripHtml(raw)).toMatch(/^vom 17\. Dezember 2009\s?\(1\)\s*$/)
+  })
+
+  it('renders the repeated footnote after a spaced date once (62005CC0250 ENG)', () => {
+    const raw = '<P class="C36Centre">delivered on 8 June 2006 <SUP>1</SUP>' +
+      '(<A HREF="#Footnote1" NAME="Footref1">1</A>)</P>'
+    expect(stripHtml(raw)).toBe('delivered on 8 June 2006 (1)')
   })
 
   it('never makes the text longer than its markup (cache size estimate)', () => {

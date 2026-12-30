@@ -455,9 +455,9 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   between paragraphs or a reference in a correlation table is not a heading.
 - **Plain text** renders numeric powers such as the AI Act's `10^25` before
   stripping inline markup. In older opinions such as `62008CC0203`, omit a
-  duplicate superscript after a year when the adjacent footnote link repeats
-  its number.
-  The outline and fetched pages use this same text.
+  duplicate superscript after a day, month name and year when the adjacent
+  footnote link repeats its number. The outline and fetched pages use this
+  same text.
 - **General Court extracts** (`TJ` and `TO`) use `_EXT` in fetch and structure.
   Try that suffix only after a 404. Reuse the resolved CELEX for subsequent
   pages. Some original IDs also serve extracts with ECR markers or
