@@ -193,9 +193,11 @@ The server exposes **13 read-only tools**. Every tool returns a text block and a
 | `eurlex_sparql` | Raw read-only SPARQL escape hatch |
 | `eurlex_guide` | Research guide incl. the CDM cheat sheet for `eurlex_sparql` |
 
+Tools reject unknown arguments before querying Cellar. Use only the fields listed for each tool. For example, `eurlex_search` takes `resource_type` and `eurlex_case_law` takes `type`.
+
 ### eurlex_search
 
-Searches EU legal acts by **title substring** -- a contiguous, case-insensitive phrase match against the document title, not tokenized full-text search. For thematic discovery (the term may not appear in the title) use `eurlex_by_eurovoc` instead. Results are sorted newest-first *within the fetched sample*: for very broad single-word queries this is not guaranteed to be the globally newest match -- narrow with `resource_type` or `date_from`/`date_to` if that matters. The response no longer echoes the internal SPARQL query.
+Searches EU legal acts by **title substring** -- a contiguous, case-insensitive phrase match against the document title (ordinary and non-breaking spaces are equivalent), not tokenized full-text search. For thematic discovery (the term may not appear in the title) use `eurlex_by_eurovoc` instead. Results are sorted newest-first *within the fetched sample*: for very broad single-word queries this is not guaranteed to be the globally newest match -- narrow with `resource_type` or `date_from`/`date_to` if that matters. The response no longer echoes the internal SPARQL query.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -226,6 +228,8 @@ Retrieve the available text of a document, identified by **exactly one** of `cel
 
 \* Provide exactly one of `celex_id`, `eli`, or `oj_ref`.
 
+Plain text renders numeric powers such as `10^25` in Article 51 of the AI Act. Use `xhtml` to check the original notation. Recompute saved offsets with `eurlex_structure` after updating the server because text conversion can change positions.
+
 For multipart proposals such as `52021PC0206`, the main text and annexes share one pagination sequence. In `xhtml` format the original documents follow each other, separated by a blank line. Use `plain` for offsets from `eurlex_structure`. If Cellar offers one HTML and one XHTML rendition of the same language version, the server selects XHTML using the HTTP content types. For ambiguous alternatives, the error links to EUR-Lex for manual selection.
 
 **General Court extracts.** For judgments (`TJ`) and orders (`TO`), `eurlex_fetch` and `eurlex_structure` try the original first. Only after a 404 do they request the extract, e.g. `62024TJ0414_EXT`. You can also request it directly. Both tools return the actual `celex_id` and `source_url`. Use that ID and the same language for pagination and offsets. Use the original ID for metadata and citations.
@@ -234,7 +238,7 @@ A `note` flags known extracts based on the identifier, markup or explicit public
 
 ### eurlex_metadata
 
-If the requested translation is missing, the tool returns an empty `title` alongside the available metadata.
+If the requested translation is missing, the tool returns an empty `title` alongside the available metadata. Optional requests for date types and case details have 15 seconds, or until the base query finishes if it takes longer.
 
 Retrieve structured metadata for a document: dates (document, entry into force, application, end of validity, transposition), in-force status, authors, legal basis, EuroVoc descriptors, and directory codes. Identified by **exactly one** of `celex_id`, `eli`, or `oj_ref` (same identifier inputs as `eurlex_fetch`).
 
@@ -251,8 +255,9 @@ Retrieve structured metadata for a document: dates (document, entry into force, 
 Notes on the response:
 - `authors` lists the resolved agent names (e.g. "European Parliament", "Council of the European Union") instead of an empty array.
 - `legal_basis` lists the CELEX IDs of the acts this document is based on.
-- Date fields (`date_document`, `date_entry_into_force`, `date_end_of_validity`, `date_transposition`, `date_application`) are `null` when absent -- including Cellar's `9999-12-31` sentinel for acts with no defined end of validity, which is normalized to `null`. When Cellar holds several values, `date_document` and `date_transposition` report the earliest and `date_end_of_validity` the latest.
-- `date_entry_into_force` and `date_application` are distinct: the GDPR entered into force on `2016-05-24` but applies from `2018-05-25`. Cellar stores every such "date of effect" under one property; `dates_effect` lists all of them ascending with a `type` (`entry_into_force`, `application`, `partial_application`) and the article note (e.g. `"Partial application See Art 113(a)"`). The types come from Cellar's work notice; if that request fails, or the notice states no type for a date, the entry carries `type: "unknown"`, and `date_entry_into_force` is the earliest date not before `date_document`.
+- Date fields (`date_document`, `date_entry_into_force`, `date_end_of_validity`, `date_transposition`, `date_application`) are `null` when absent -- including Cellar's `9999-12-31` sentinel for acts with no defined end of validity, which is normalized to `null`. `date_document` and `date_transposition` report the earliest value of each kind.
+- `dates_transposition` lists all distinct dates recorded for the directive in ascending order. Check the act for the scope of each deadline. `dates_end_of_validity` lists all concrete end dates. The scalar `date_end_of_validity` gives the latest one unless the open-ended marker is also present, in which case it stays `null`. A concrete date can apply to only part of an act.
+- `date_entry_into_force` and `date_application` are distinct: the GDPR entered into force on `2016-05-24` but applies from `2018-05-25`. Cellar stores every such "date of effect" under one property; `dates_effect` lists all of them ascending with a `type` (`entry_into_force`, `application`, `partial_application`) and the article note (e.g. `"Partial application See Art 113(a)"`). The types come from Cellar's work notice; if that request fails, or the notice states no type for a date, the entry carries `type: "unknown"`, and the server estimates `date_entry_into_force` from unclassified dates only. If all dates are classified as application or partial application, entry into force stays `null`.
 - `directory_codes` are human-readable (`"{code-tail}: {label}"`, where `code-tail` is the fragment after the last `/` of the directory-code URI), not raw URIs.
 
 For judgments (`CJ`, `TJ`, `FJ`) and Opinions of the Court (`CV`, e.g. `62013CV0002`), `case_details` lists `procedure_languages`, `advocates_general`, `opinion_celex_ids`, `judges_rapporteur` and `court_formations`. For example, asking for `62000CJ0112` in English returns the English title and `procedure_languages: ["DEU"]`. Opinions of the Court can list many procedure languages. Pass an Advocate General opinion or view CELEX to `eurlex_fetch` for the text. If the additional lookup fails, `case_details` is `null` and the base metadata stays available.
@@ -270,7 +275,7 @@ Explore the citation graph of a document -- which acts it cites, which acts cite
 | `direction` | string | no | `"both"` | `cites` (outgoing), `cited_by` (incoming), or `both` |
 | `limit` | number | no | `20` | Max results (1-100) |
 
-With `direction: "both"`, the two directions are queried and split evenly (roughly `limit / 2` each) so that a burst of recent `cited_by` entries can't crowd out `cites` results. The response includes a `counts: { cites, cited_by }` object reporting how many of each were actually found.
+With `direction: "both"`, the two directions are queried and split evenly (roughly `limit / 2` each) so that a burst of recent `cited_by` entries can't crowd out `cites` results. Each CELEX and relationship pair appears once. `counts` reports the number returned per direction. `truncated` indicates whether more matches exist for each direction, with `null` for an unrequested direction. With one slot, outgoing matches take priority.
 
 ### eurlex_preparatory
 
@@ -286,7 +291,7 @@ The tool follows the proposal and dossier links in Cellar. Each sector-5 CELEX a
 
 ### eurlex_by_eurovoc
 
-Find documents by EuroVoc thesaurus concept. Both HTTP and HTTPS concept URIs work. Each CELEX counts once toward the limit, even when an act has multiple resource types.
+Find documents by EuroVoc thesaurus concept. Both HTTP and HTTPS concept URIs work. Each CELEX counts once toward the limit, even when an act has multiple resource types. Check `concept.uri`, `concept.label` and `concept.match` to see which concept was used and how it matched. Labels of up to three characters require an exact match, ignoring case. For ambiguous terms use the full preferred label or a URI.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -297,7 +302,7 @@ Find documents by EuroVoc thesaurus concept. Both HTTP and HTTPS concept URIs wo
 
 ### eurlex_consolidated
 
-Retrieve the consolidated version of a regulation, directive, or decision that applies today: the newest consolidation dated today or earlier. With `date` (`YYYY-MM-DD`), it returns the version that applied on that day instead, e.g. at the date of a judgment. EUR-Lex dates a consolidated version from the day the latest amendment it includes applies, so the newest consolidation EUR-Lex holds dated on or before `date` is the one that applied. EUR-Lex does not consolidate every change: where exactness matters, compare `consolidation_date` with the amending acts (`eurlex_citations`). `as_of_date` echoes the date used. EUR-Lex also publishes consolidations dated in the future (amendments that do not apply yet); these are never returned as today's text (a future `date` can select them), and the date of the next one after `as_of_date` is reported in `upcoming_consolidation_date` (`null` if there is none). If no consolidation is dated on or before the as-of date, the tool returns an error pointing to `eurlex_fetch` for the original OJ text. The consolidation date does not say whether the act itself already applied on that day: the consolidated GDPR is dated 2016-05-04, the GDPR applies from 2018-05-25. Consolidated texts are documentation only and have no legal effect. To outline the text or jump to an article, pass `consolidated_celex` to `eurlex_structure` and `eurlex_fetch`. Identify the act with **either** `celex_id` **or** `doc_type` + `year` + `number` -- provide exactly one of the two forms. Like `eurlex_fetch`, the content is paginated via `offset`/`max_chars`/`next_offset`. The response also includes `eli_url` (the version's dated ELI, e.g. `http://data.europa.eu/eli/reg/2016/679/2016-05-04`), `consolidated_celex` (e.g. `"02016R0679-20160504"`) and `consolidation_date` (`"2016-05-04"`, parsed from that CELEX's date suffix; `null` if the resolved CELEX has none).
+Retrieve the consolidated version of a regulation, directive, or decision that applies today: the newest consolidation dated today or earlier. With `date` (`YYYY-MM-DD`), it returns the version that applied on that day instead, e.g. at the date of a judgment. EUR-Lex dates a consolidated version from the day the latest amendment it includes applies, so the tool selects the newest consolidation linked to the act in Cellar and dated on or before `date`. Links can be missing and EUR-Lex does not consolidate every change. Therefore, where exactness matters, compare `consolidation_date` with the amending acts (`eurlex_citations`). `as_of_date` echoes the date used. EUR-Lex also publishes consolidations dated in the future (amendments that do not apply yet); these are never returned as today's text (a future `date` can select them), and the date of the next one after `as_of_date` is reported in `upcoming_consolidation_date` (`null` if there is none). If no consolidation is dated on or before the as-of date, the tool returns an error pointing to `eurlex_fetch` for the original OJ text. The consolidation date does not say whether the act itself already applied on that day: the consolidated GDPR is dated 2016-05-04, the GDPR applies from 2018-05-25. Consolidated texts are documentation only and have no legal effect. To outline the text or jump to an article, pass `consolidated_celex` to `eurlex_structure` and `eurlex_fetch`. Identify the act with **either** `celex_id` **or** `doc_type` + `year` + `number` -- provide exactly one of the two forms. Like `eurlex_fetch`, the content is paginated via `offset`/`max_chars`/`next_offset`. The response also includes `eli_url` (the version's ELI from Cellar, or `null` if missing, e.g. `http://data.europa.eu/eli/reg/2016/679/2016-05-04`), `consolidated_celex` (e.g. `"02016R0679-20160504"`) and `consolidation_date` (`"2016-05-04"`, parsed from that CELEX's date suffix; `null` if the resolved CELEX has none).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -319,9 +324,9 @@ Search Court of Justice of the EU case law -- judgments, orders, and Advocate Ge
 
 Use `celex_id` for a specific ruling, e.g. `{"celex_id":"62012CJ0131"}`. IDs outside sector 6 now return a validation error. To find rulings about an act, pass its ID in `related_celex`, e.g. `{"related_celex":"32016R0679"}`.
 
-Standalone citations such as `Rs. C–594/2012` and `C 594/12` also work when a joined case requires a title search. The `date_from` and `date_to` filters include both calendar days.
+If an additional search for joined judgments fails, `note` warns that the returned results may be incomplete. Standalone citations such as `Rs. C–594/2012` and `C 594/12` also work when a joined case requires a title search. The `date_from` and `date_to` filters include both calendar days.
 
-With `related_celex`, `provision` narrows the results to one article, paragraph, point or recital of that act, e.g. all rulings on Art. 17 GDPR. It reads Cellar's provision tags on both the "interprets" and the "cites" link, so it also finds rulings that only cite the provision. Each hit then carries `provision_match`: `relevance` (`subject` = tagged as interpreting the provision or citing it in paragraph 1, where the Court states what the case concerns; `discussed` = cited in two or more paragraphs; `mentioned` = one paragraph), `relations`, the matched Cellar `provisions` codes (e.g. `A17P1LD` = Art. 17(1)(d)), and the ruling's `citing_paragraphs` (usable with `eurlex_structure`'s `Paragraph N` offsets). Results are sorted by relevance, then number of citing paragraphs, then date; `total_matched` counts all matching rulings before `limit`, and `truncated` flags a hit row cap. Codes from `provisions` can be passed back as `provision`. The tags are incomplete: rulings from about the last six months carry none yet, some are tagged at article level only, and Treaty/Charter articles carry none -- query without `provision` for completeness.
+With `related_celex`, `provision` narrows the results to one article, paragraph, point or recital of that act, e.g. all rulings on Art. 17 GDPR. It reads Cellar's provision tags on both the "interprets" and the "cites" link, so it also finds rulings that only cite the provision. Each hit then carries `provision_match`: `relevance` (`subject` = tagged as interpreting the provision or citing it in paragraph 1, where the Court states what the case concerns; `discussed` = cited in two or more paragraphs; `mentioned` = one paragraph), `relations`, the matched Cellar `provisions` codes (e.g. `A17P1LD` = Art. 17(1)(d)), and the ruling's `citing_paragraphs` (usable with `eurlex_structure`'s `Paragraph N` offsets). Results are sorted by relevance, then number of citing paragraphs, then date; `total_matched` counts all matching rulings before `limit`, and `truncated` flags a hit row cap. Codes from `provisions` can be passed back as `provision`. For example, `A06P1L2LF` restricts the match to subparagraph 2, while `6(1)(f)` matches across subparagraphs. The tags are incomplete: rulings from about the last six months carry none yet, some are tagged at article level only, and Treaty/Charter articles carry none -- query without `provision` for completeness.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -341,7 +346,7 @@ With `related_celex`, `provision` narrows the results to one article, paragraph,
 
 ### eurlex_transposition
 
-List the national implementing measures (NIMs) EU member states enacted to transpose a directive into national law -- for transposition and compliance tracking. Each result gives the member state, the national measure's title (in that state's own official language, **not translated**), its date, the sector-7 NIM CELEX, and a EUR-Lex URL. `total_found` reports the full count; `results` is capped at `limit`. Regulations and decisions generally have no NIMs.
+List the national implementing measures (NIMs) EU member states enacted to transpose a directive into national law -- for transposition and compliance tracking. Each result gives the member state, the national measure's title (in that state's own official language, **not translated**), its date, the sector-7 NIM CELEX, and a EUR-Lex URL. `total_found` reports the full count or `null` if the count failed or contradicts the returned page. `results` is capped at `limit`. Regulations and decisions generally have no NIMs.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -376,7 +381,7 @@ Return the EU's own plain-language "summary of legislation" (LEGISSUM) for an ac
 
 ### eurlex_sparql
 
-Expert escape hatch: run a raw, read-only SPARQL query directly against the Cellar endpoint for questions the other tools cannot express. Requires knowledge of the CDM ontology -- call the `eurlex_guide` tool (or use the `eurlex_guide` prompt) for a property cheat sheet. **Read-only:** only `SELECT` and `ASK` are accepted; SPARQL Update and federated `SERVICE` clauses are rejected. A `SELECT` with no top-level `LIMIT` gets `LIMIT 50` appended; a top-level `LIMIT` above 100 is rejected. The response carries `vars`/`bindings` (SELECT) or `boolean` (ASK) plus `row_count`, `returned_rows`, and a `truncated` flag (bindings are dropped whole to stay within a ~40,000-char budget).
+Expert escape hatch: run a raw, read-only SPARQL query directly against the Cellar endpoint for questions the other tools cannot express. Requires knowledge of the CDM ontology -- call the `eurlex_guide` tool (or use the `eurlex_guide` prompt) for a property cheat sheet. **Read-only:** only `SELECT` and `ASK` are accepted; SPARQL Update and federated `SERVICE` clauses are rejected. A `SELECT` with no top-level `LIMIT` gets a default `LIMIT 50` before any trailing `VALUES` clause; a top-level `LIMIT` above 100 is rejected. The response carries `vars`/`bindings` (SELECT) or `boolean` (ASK) plus `row_count`, `returned_rows`, and a `truncated` flag (bindings are dropped whole to stay within a ~40,000-char budget).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -454,7 +459,7 @@ preserve the expected judgments. Pull request checks run offline.
 - **Document availability**: Not all documents have full text in all languages.
 - **Consolidated versions**: Only available for regulations, directives, and decisions.
 - **Response size**: Full text is returned per call in `max_chars` slices (default 20,000 characters) to stay within LLM context limits -- use `offset`/`next_offset` on `eurlex_fetch`/`eurlex_consolidated`/`eurlex_summary` to read the rest.
-- **SPARQL timeouts**: Complex queries may occasionally time out on the Cellar endpoint despite the built-in retry with backoff; narrow broad `eurlex_search`/`eurlex_by_eurovoc` queries with `resource_type` or date filters if this happens.
+- **SPARQL timeouts**: Complex queries may occasionally time out on the Cellar endpoint despite the built-in retry with backoff; narrow broad `eurlex_search`/`eurlex_by_eurovoc` queries with `resource_type`. Date filters are available for `eurlex_search` only.
 - **Search ordering**: `eurlex_search` results are sorted newest-first within the fetched sample only -- for very broad queries this is not guaranteed to be the single globally newest match.
 
 ## Troubleshooting

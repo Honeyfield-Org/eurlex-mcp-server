@@ -34,6 +34,8 @@ describe('CellarClient – Metadata', () => {
       expect(sparql).toContain('resource_legal_date_entry-into-force')
       expect(sparql).toContain('resource_legal_date_end-of-validity')
       expect(sparql).toContain('resource_legal_in-force')
+      expect(sparql).toContain('directive_date_transposition')
+      expect(sparql).not.toContain('resource_legal_date_transposition')
       expect(sparql).toContain('work_created_by_agent')
       expect(sparql).toContain('work_is_about_concept_eurovoc')
       expect(sparql).toContain('resource_legal_is_about_concept_directory-code')
@@ -136,10 +138,10 @@ describe('CellarClient – Metadata', () => {
       expect(sparql).toContain('AS ?dateForces')
       expect(sparql).toMatch(/GROUP_CONCAT\(DISTINCT STR\(\?dateForceRaw\)/)
       expect(sparql).toMatch(/MIN\(\?dateDocRaw\) AS \?dateDoc/)
-      expect(sparql).toMatch(/MAX\(\?dateEndRaw\) AS \?dateEnd/)
+      expect(sparql).toMatch(/GROUP_CONCAT\(DISTINCT STR\(\?dateEndRaw\); separator="\|\|\|"\) AS \?dateEnds/)
       expect(sparql).toMatch(/SAMPLE\(\?titleRaw\) AS \?title/)
       expect(sparql).toMatch(/SAMPLE\(\?inForceRaw\) AS \?inForce/)
-      expect(sparql).toMatch(/MIN\(\?dateTransRaw\) AS \?dateTrans/)
+      expect(sparql).toMatch(/GROUP_CONCAT\(DISTINCT STR\(\?dateTransRaw\); separator="\|\|\|"\) AS \?dateTrans/)
       expect(sparql).toMatch(/SAMPLE\(\?resTypeRaw\) AS \?resType/)
     })
   })
@@ -166,7 +168,7 @@ describe('CellarClient – Metadata', () => {
       },
       dateDoc: { type: 'literal', value: '2016-04-27' },
       dateForces: { type: 'literal', value: '2018-05-25|||2016-05-24' },
-      dateEnd: { type: 'literal', value: '2030-12-31' },
+      dateEnds: { type: 'literal', value: '2030-12-31' },
       inForce: { type: 'literal', value: '1' },
       dateTrans: { type: 'literal', value: '2023-01-01' },
       resType: { type: 'literal', value: 'REG' },
@@ -200,8 +202,10 @@ describe('CellarClient – Metadata', () => {
           { date: '2018-05-25', type: 'unknown', note: null },
         ],
         date_end_of_validity: '2030-12-31',
+        dates_end_of_validity: ['2030-12-31'],
         in_force: true,
         date_transposition: '2023-01-01',
+        dates_transposition: ['2023-01-01'],
         resource_type: 'REG',
         authors: ['Europäisches Parlament', 'Rat der Europäischen Union'],
         eurovoc_concepts: ['Datenschutz', 'persönliche Daten'],
@@ -215,21 +219,67 @@ describe('CellarClient – Metadata', () => {
       expect(result.eurlex_url).toContain('/de/')
     })
 
-    it('M6b – normalizes the 9999-12-31 end-of-validity sentinel to null', async () => {
+    it('M6b – normalizes the 9999-12-31 end-of-validity sentinel to null and empty array', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
         json: async () =>
           makeMetadataSparqlResponse({
             ...fullBinding,
-            dateEnd: { type: 'literal', value: '9999-12-31' },
+            dateEnds: { type: 'literal', value: '9999-12-31' },
           }),
       })
 
       const result = await client.metadataQuery('32016R0679', 'DEU')
       expect(result.date_end_of_validity).toBeNull()
+      expect(result.dates_end_of_validity).toEqual([])
       // other dates unaffected
       expect(result.date_document).toBe('2016-04-27')
       expect(result.date_entry_into_force).toBe('2016-05-24')
+    })
+
+    it('M6g – preserves concrete end-of-validity dates alongside 9999-12-31 without implying full invalidity (A19)', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () =>
+          makeMetadataSparqlResponse({
+            ...fullBinding,
+            dateEnds: { type: 'literal', value: '9999-12-31|||2025-07-08|||2020-01-01' },
+          }),
+      })
+
+      const result = await client.metadataQuery('32015L2366', 'ENG')
+      expect(result.date_end_of_validity).toBeNull()
+      expect(result.dates_end_of_validity).toEqual(['2020-01-01', '2025-07-08'])
+    })
+
+    it('M6h – returns latest concrete end-of-validity date when no sentinel is present (A19)', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () =>
+          makeMetadataSparqlResponse({
+            ...fullBinding,
+            dateEnds: { type: 'literal', value: '2025-12-31|||2020-01-01|||2025-12-31' },
+          }),
+      })
+
+      const result = await client.metadataQuery('31995L0046', 'ENG')
+      expect(result.date_end_of_validity).toBe('2025-12-31')
+      expect(result.dates_end_of_validity).toEqual(['2020-01-01', '2025-12-31'])
+    })
+
+    it('M6i – preserves all distinct transposition dates sorted ascending and sets scalar to earliest (A04)', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () =>
+          makeMetadataSparqlResponse({
+            ...fullBinding,
+            dateTrans: { type: 'literal', value: '2023-03-23|||2016-07-03|||2018-01-03|||2016-07-03' },
+          }),
+      })
+
+      const result = await client.metadataQuery('32014L0065', 'ENG')
+      expect(result.date_transposition).toBe('2016-07-03')
+      expect(result.dates_transposition).toEqual(['2016-07-03', '2018-01-03', '2023-03-23'])
     })
 
     it('M6c – parses multiple legal bases into an array', async () => {
@@ -308,8 +358,10 @@ describe('CellarClient – Metadata', () => {
       expect(result.date_document).toBeNull()
       expect(result.date_entry_into_force).toBeNull()
       expect(result.date_end_of_validity).toBeNull()
+      expect(result.dates_end_of_validity).toEqual([])
       expect(result.in_force).toBeNull()
       expect(result.date_transposition).toBeNull()
+      expect(result.dates_transposition).toEqual([])
       expect(result.resource_type).toBe('')
       expect(result.authors).toEqual([])
       expect(result.eurovoc_concepts).toEqual([])
@@ -529,11 +581,12 @@ describe('CellarClient – Metadata', () => {
 
   it.each(['1', 'true'])('prefers the indexed work when two siblings have a title (do_not_index=%s)', async (flag) => {
     const sparse = { title: { value: 'Duplicate' }, doNotIndex: { value: flag } }
-    const indexed = { title: { value: 'Proposal' }, dateEnd: { value: '1989-06-20' } }
+    const indexed = { title: { value: 'Proposal' }, dateEnds: { value: '1989-06-20' } }
     mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings: [sparse, indexed] } }))
     const result = await client.metadataQuery('51989PC0094', 'ENG')
     expect(result.title).toBe('Proposal')
     expect(result.date_end_of_validity).toBe('1989-06-20')
+    expect(result.dates_end_of_validity).toEqual(['1989-06-20'])
     expect(mockFetch.mock.calls[0][1].body).toContain('cdm:do_not_index')
   })
 

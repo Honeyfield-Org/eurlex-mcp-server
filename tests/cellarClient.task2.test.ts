@@ -136,7 +136,7 @@ describe('resolveEurovocLabel() – language + deterministic order', () => {
     expect(body).toContain('FILTER(LANG(?label) = "de")')
   })
 
-  it('T2-3b – orders exact case-insensitive match first, then shortest label', async () => {
+  it('T2-3b – orders concepts with exact case-insensitive matches first', async () => {
     mockFetch.mockResolvedValueOnce(Response.json({ results: { bindings: [] } }))
     mockFetch.mockResolvedValueOnce({
       ok: true,
@@ -146,8 +146,8 @@ describe('resolveEurovocLabel() – language + deterministic order', () => {
     await client.resolveEurovocLabel('data protection', 'ENG')
 
     const body = sparqlBody(1)
-    expect(body).toContain('ORDER BY DESC(LCASE(STR(?label)) = LCASE("data protection")) STRLEN(STR(?label))')
-    expect(body).toContain('LIMIT 1')
+    expect(body).toContain('ORDER BY DESC(MAX(IF(LCASE(STR(?label)) = LCASE("data protection"), 1, 0))) ?concept')
+    expect(body).toContain('LIMIT 2')
     // Still namespace-scoped for performance
     expect(body).toContain('STRSTARTS(STR(?concept), "http://eurovoc.europa.eu/")')
   })
@@ -183,7 +183,7 @@ describe('citationsQuery() – both-direction split', () => {
     }
   }
 
-  it('T2-4a – issues two SPARQL calls with split limits (10/10 for limit 20), cites first', async () => {
+  it('T2-4a – fetches one extra row per side of the split to detect truncation', async () => {
     mockFetch.mockResolvedValueOnce(citesResponse()).mockResolvedValueOnce(citedByResponse())
 
     const client = new CellarClient()
@@ -192,9 +192,9 @@ describe('citationsQuery() – both-direction split', () => {
     expect(mockFetch).toHaveBeenCalledTimes(2)
     // cites-side query first, cited_by-side second
     expect(sparqlBody(0)).toContain('BIND("cites" AS ?rel)')
-    expect(sparqlBody(0)).toContain('LIMIT 10')
+    expect(sparqlBody(0)).toContain('LIMIT 11')
     expect(sparqlBody(1)).toContain('BIND("cited_by" AS ?rel)')
-    expect(sparqlBody(1)).toContain('LIMIT 10')
+    expect(sparqlBody(1)).toContain('LIMIT 11')
 
     // merged: cites-side entries first, then cited_by-side
     expect(result.citations.map((c) => c.celex)).toEqual(['32016R0679', '31995L0046', '32023R1234'])
@@ -208,8 +208,38 @@ describe('citationsQuery() – both-direction split', () => {
     const client = new CellarClient()
     await client.citationsQuery('32024R1689', 'DEU', 'both', 21)
 
-    expect(sparqlBody(0)).toContain('LIMIT 11') // ceil(21/2)
-    expect(sparqlBody(1)).toContain('LIMIT 10') // floor(21/2)
+    expect(sparqlBody(0)).toContain('LIMIT 12') // ceil(21/2) + 1
+    expect(sparqlBody(1)).toContain('LIMIT 11') // floor(21/2) + 1
+  })
+
+  it('marks both directions truncated at limit 1 when matches were omitted on both sides', async () => {
+    mockFetch.mockResolvedValueOnce(citesResponse()).mockResolvedValueOnce(citedByResponse())
+    const result = await new CellarClient().citationsQuery('32016R0679', 'ENG', 'both', 1)
+
+    expect(sparqlBody(1)).toContain('LIMIT 2')
+    expect(result.total).toBe(1)
+    expect(result.counts).toEqual({ cites: 1, cited_by: 0 })
+    expect(result.truncated).toEqual({ cites: true, cited_by: true })
+  })
+
+  it('returns an incoming match at limit 1 when there is no outgoing match', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings: [] } }) })
+      .mockResolvedValueOnce(citedByResponse())
+    const result = await new CellarClient().citationsQuery('32016R0679', 'ENG', 'both', 1)
+
+    expect(result.counts).toEqual({ cites: 0, cited_by: 1 })
+    expect(result.truncated).toEqual({ cites: false, cited_by: false })
+  })
+
+  it('groups by CELEX and relation before LIMIT and drops any remaining duplicate edges', async () => {
+    const [row] = (await citesResponse().json()).results.bindings
+    const bindings = [row, { ...row, title: { value: 'Variant' } }, { ...row, rel: { value: 'amends' } }]
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ results: { bindings } }) })
+    const result = await new CellarClient().citationsQuery('32024R1689', 'ENG', 'cites', 2)
+
+    expect(sparqlBody(0)).toMatch(/GROUP BY \?celex \?rel\s+ORDER BY DESC\(\?date\) \?celex \?rel\s+LIMIT 3/)
+    expect(result.citations.map(c => c.relationship)).toEqual(['cites', 'amends'])
+    expect(result.truncated).toEqual({ cites: false, cited_by: null })
   })
 
   it('T2-4c – single-direction cites: one call, counts.cited_by = 0', async () => {
@@ -252,12 +282,12 @@ describe('findConsolidatedCelex() – anchored lookup', () => {
     expect(body).toContain('PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>')
     expect(body).toContain('?base cdm:resource_legal_id_celex "32024R1689"^^xsd:string .')
     expect(body).not.toContain('FILTER(STR(?baseCelex)')
-    expect(body).toContain('?cons cdm:act_consolidated_consolidates_resource_legal ?base .')
+    expect(body).toContain('?cons cdm:act_consolidated_consolidates_resource_legal+ ?base .')
     expect(body).toContain('FILTER(STRSTARTS(STR(?celex), "02024R1689"))')
     expect(body).not.toContain('REGEX')
     expect(body).not.toContain('DISTINCT')
     expect(body).toContain('ORDER BY DESC(?celex)')
-    expect(body).toContain('LIMIT 100')
+    expect(body).not.toContain('LIMIT')
   })
 
   it('T2-5b – zero-pads the number to 4 digits in base and prefix', async () => {

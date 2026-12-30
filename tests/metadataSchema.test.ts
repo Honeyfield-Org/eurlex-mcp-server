@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { ZodError } from 'zod'
-import { metadataSchema, metadataInputSchema } from '../src/schemas/metadataSchema.js'
+import {
+  metadataSchema,
+  metadataInputSchema,
+  metadataOutputSchema,
+} from '../src/schemas/metadataSchema.js'
 
 // ===========================================================================
 // Tests M1-M6: metadataSchema validation
@@ -79,5 +83,34 @@ describe('metadataSchema', () => {
     expect(() => metadataInputSchema.parse({ language: 'ENG' })).toThrow(
       /exactly one identifier/i
     )
+  })
+})
+
+describe('metadataOutputSchema', () => {
+  it('M13 – validates dates_transposition and dates_end_of_validity arrays alongside scalar fields (A04, A19)', () => {
+    const parsed = metadataOutputSchema.parse({
+      celex_id: '32015L2366',
+      title: 'Directive (EU) 2015/2366',
+      date_document: '2015-11-25',
+      date_entry_into_force: '2016-01-12',
+      date_application: null,
+      dates_effect: [{ date: '2016-01-12', type: 'entry_into_force', note: null }],
+      date_end_of_validity: null,
+      dates_end_of_validity: ['2025-07-08'],
+      in_force: true,
+      date_transposition: '2018-01-13',
+      dates_transposition: ['2018-01-13'],
+      resource_type: 'DIR',
+      authors: ['European Parliament', 'Council of the European Union'],
+      eurovoc_concepts: [],
+      directory_codes: [],
+      legal_basis: [],
+      eurlex_url: 'https://eur-lex.europa.eu/legal-content/en/TXT/?uri=CELEX:32015L2366',
+    })
+
+    expect(parsed.dates_end_of_validity).toEqual(['2025-07-08'])
+    expect(parsed.dates_transposition).toEqual(['2018-01-13'])
+    expect(parsed.date_end_of_validity).toBeNull()
+    expect(parsed.date_transposition).toBe('2018-01-13')
   })
 })

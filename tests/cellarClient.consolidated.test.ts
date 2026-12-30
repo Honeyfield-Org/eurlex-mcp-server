@@ -9,12 +9,12 @@ beforeEach(() => {
 })
 
 /** Helper: mock a SPARQL response returning a consolidated CELEX ID */
-function mockSparqlCelexResponse(celex: string) {
+function mockSparqlCelexResponse(celex: string, eli?: string) {
   return {
     ok: true,
     json: async () => ({
       results: {
-        bindings: [{ celex: { type: 'literal', value: celex } }],
+        bindings: [{ celex: { type: 'literal', value: celex }, ...(eli && { eli: { value: eli } }) }],
       },
     }),
   }
@@ -68,7 +68,12 @@ describe('fetchConsolidated()', () => {
 
   it('CO5 – returns content, eliUrl and consolidatedCelex', async () => {
     mockFetch
-      .mockResolvedValueOnce(mockSparqlCelexResponse('02022L2555-20230101'))
+      .mockResolvedValueOnce(
+        mockSparqlCelexResponse(
+          '02022L2555-20230101',
+          'http://data.europa.eu/eli/dir/2022/2555/2023-01-01',
+        ),
+      )
       .mockResolvedValueOnce(mockDocumentResponse('<html><body>Artikel 1</body></html>'))
 
     const client = new CellarClient()
@@ -545,17 +550,18 @@ describe('fetchConsolidated() with an as-of date – issue #86', () => {
 
 describe('fetchConsolidated() – review follow-ups (issue #86)', () => {
   it('CO-D10 – eli_url is the dated ELI of the returned version', async () => {
+    const eli = 'http://data.europa.eu/eli/dir/2015/2366/2024-04-08'
     mockFetch
-      .mockResolvedValueOnce(mockSparqlCelexListResponse(PSD2))
+      .mockResolvedValueOnce(mockSparqlCelexResponse('02015L2366-20240408', eli))
       .mockResolvedValueOnce(mockDocumentResponse('<html><body>x</body></html>'))
 
     const client = new CellarClient({ now: at('2026-12-04T10:00:00Z') })
     const result = await client.fetchConsolidated('dir', 2015, 2366, 'ENG', '2024-06-30')
 
-    expect(result.eliUrl).toBe('http://data.europa.eu/eli/dir/2015/2366/2024-04-08')
+    expect(result.eliUrl).toBe(eli)
   })
 
-  it('CO-D11 – an undated bare consolidation keeps the base ELI', async () => {
+  it('CO-D11 – an undated bare consolidation without a stored ELI reports null', async () => {
     mockFetch
       .mockResolvedValueOnce(mockSparqlCelexListResponse(['02013L0034']))
       .mockResolvedValueOnce(mockDocumentResponse('<html><body>x</body></html>'))
@@ -563,7 +569,7 @@ describe('fetchConsolidated() – review follow-ups (issue #86)', () => {
     const client = new CellarClient({ now: at('2026-11-24T10:00:00Z') })
     const result = await client.fetchConsolidated('dir', 2013, 34, 'ENG')
 
-    expect(result.eliUrl).toBe('http://data.europa.eu/eli/dir/2013/34')
+    expect(result.eliUrl).toBeNull()
   })
 
   it('CO-D12 – with a date and only an undated consolidation, the error says to omit date', async () => {
@@ -578,5 +584,94 @@ describe('fetchConsolidated() – review follow-ups (issue #86)', () => {
     expect(message).toContain('02013L0034')
     expect(message).toMatch(/undated/)
     expect(message).toMatch(/without date|omit date/)
+  })
+})
+
+// ===========================================================================
+// Audit 2026-12-30: A03 (history cut off after 100 versions), A09 (guessed ELI)
+// ===========================================================================
+describe('consolidation audit – A03 complete version history', () => {
+  /** Answers like the endpoint does: rows newest first, cut to the query's own LIMIT. */
+  function mockEndpoint(celexes: string[]) {
+    mockFetch.mockImplementation(async (url: string, init: RequestInit) => {
+      if (!url.includes('sparql')) return mockDocumentResponse(`<p>${url}</p>`)
+      const limit = /LIMIT (\d+)/.exec(init.body as string)
+      return mockSparqlCelexListResponse(celexes.slice(0, limit ? Number(limit[1]) : undefined))
+    })
+  }
+  // 153 yearly-stepped versions, newest first: ...-21520101 down to ...-20000101.
+  const history = Array.from({ length: 153 }, (_, i) => `02002R0881-${2152 - i}0101`)
+
+  it('A03-1 – finds a version beyond position 100 for a date between two versions', async () => {
+    mockEndpoint(history)
+    const result = await new CellarClient().fetchConsolidated('reg', 2002, 881, 'ENG', '2010-06-15')
+    expect(result.consolidatedCelex).toBe('02002R0881-20100101')
+    expect(result.upcomingConsolidatedCelex).toBe('02002R0881-20110101')
+  })
+
+  it('A03-2 – names the real earliest version when the date precedes the whole history', async () => {
+    mockEndpoint(history)
+    await expect(
+      new CellarClient().fetchConsolidated('reg', 2002, 881, 'ENG', '1999-12-31'),
+    ).rejects.toThrow(/earliest consolidation \(02002R0881-20000101\) is dated 2000-01-01/)
+  })
+
+  it('A03-3 – follows versions linked to the act only through an earlier version', async () => {
+    // Live 2026-12-30: 02002R0881-20180827 links to 02002R0881-20121212, not to 32002R0881.
+    mockEndpoint(history)
+    await new CellarClient().listConsolidatedCelexes('reg', 2002, 881)
+    expect((mockFetch.mock.calls[0] as [string, RequestInit])[1].body).toContain(
+      '?cons cdm:act_consolidated_consolidates_resource_legal+ ?base .',
+    )
+  })
+})
+
+describe('consolidation audit – A09 ELI comes from Cellar', () => {
+  const eliBase = 'http://data.europa.eu/eli/'
+  function mockVersion(...rows: { celex: string; eli?: string }[]) {
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          results: {
+            bindings: rows.map(({ celex, eli }) => ({
+              celex: { value: celex },
+              ...(eli && { eli: { value: eli } }),
+            })),
+          },
+        }),
+      })
+      .mockResolvedValueOnce(mockDocumentResponse('<p>x</p>'))
+  }
+
+  it.each([
+    [2015, 2447, '02015R2447-20260701', 'reg_impl/2015/2447/2026-07-01'],
+    [2015, 2446, '02015R2446-20261101', 'reg_del/2015/2446/2026-11-01'],
+    [2015, 35, '02015R0035-20241114', 'reg_del/2015/35/2024-11-14'],
+    [2016, 679, '02016R0679-20160504', 'reg/2016/679/2016-05-04'],
+  ])('A09-1 – %i/%i returns the stored ELI of %s', async (year, number, celex, eli) => {
+    mockVersion({ celex, eli: eliBase + eli })
+    const client = new CellarClient()
+    const result = await client.fetchConsolidated('reg', year, number, 'ENG', '2026-12-30')
+    expect(result.eliUrl).toBe(eliBase + eli)
+    expect(result.consolidatedCelex).toBe(celex)
+    expect((mockFetch.mock.calls[0] as [string, RequestInit])[1].body).toContain(
+      'OPTIONAL { ?cons cdm:resource_legal_eli ?eli . }',
+    )
+  })
+
+  it('A09-2 – reports null instead of guessing when Cellar has no ELI for the version', async () => {
+    mockVersion({ celex: '02015R2447-20260701' })
+    const result = await new CellarClient().fetchConsolidated('reg', 2015, 2447, 'ENG', '2026-12-30')
+    expect(result.eliUrl).toBeNull()
+    expect(result.consolidatedCelex).toBe('02015R2447-20260701')
+  })
+
+  it('A09-3 – keeps the ELI when a duplicate work of the same CELEX has none', async () => {
+    const celex = '02015R2447-20260701'
+    const eli = `${eliBase}reg_impl/2015/2447/2026-07-01`
+    mockVersion({ celex }, { celex, eli }, { celex })
+    const result = await new CellarClient().fetchConsolidated('reg', 2015, 2447, 'ENG', '2026-12-30')
+    expect(result.eliUrl).toBe(eli)
   })
 })

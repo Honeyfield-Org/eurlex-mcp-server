@@ -6,6 +6,7 @@ vi.mock('../src/services/cellarClient.js', () => ({
   sharedCellarClient: { fetchConsolidated: mockFetchConsolidated },
 }))
 
+import { consolidatedOutputSchema } from '../src/schemas/consolidatedSchema.js'
 import { handleEurlexConsolidated } from '../src/tools/consolidated.js'
 import type { ConsolidatedResult } from '../src/types.js'
 
@@ -451,5 +452,27 @@ describe('handleEurlexConsolidated() – as-of date (issue #86)', () => {
 
     expect(result.isError).toBe(true)
     expect(mockFetchConsolidated).not.toHaveBeenCalled()
+  })
+})
+
+describe('handleEurlexConsolidated() – version without a stored ELI (audit A09)', () => {
+  it('returns eli_url null, keeps the CELEX and conforms to the output schema', async () => {
+    mockFetchConsolidated.mockResolvedValueOnce({
+      content: 'text',
+      eliUrl: null,
+      consolidatedCelex: '02015R2447-20260701',
+      upcomingConsolidatedCelex: null,
+      asOf: '2026-12-30',
+    })
+    const result = await handleEurlexConsolidated({
+      celex_id: '32015R2447',
+      language: 'ENG',
+      format: 'plain',
+      max_chars: 1000,
+      offset: 0,
+    })
+    const output = consolidatedOutputSchema.parse(result.structuredContent)
+    expect(output.eli_url).toBeNull()
+    expect(output.consolidated_celex).toBe('02015R2447-20260701')
   })
 })

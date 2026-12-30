@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import { searchSchema, searchOutputSchema } from '../schemas/searchSchema.js';
+import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { SearchToolOutput, ToolResult } from '../types.js';
 import { toCallToolResult, toolError } from '../utils.js';
@@ -48,7 +49,7 @@ export function registerSearchTool(server: McpServer): void {
     {
       description:
         'Searches EU legal acts by title substring (contiguous phrase, case-insensitive — not tokenized full-text search). For topic-based discovery use eurlex_by_eurovoc instead. Broad single-word terms can be slow; narrow with resource_type or date_from/date_to. Supports all 24 official EU languages (pass the Cellar 3-letter code, e.g. DEU, ENG, FRA, POL, SPA); match the query term to the chosen language. Results are newest-first within the fetched sample, not necessarily the globally newest match for very broad queries.',
-      inputSchema: searchSchema.shape,
+      inputSchema: searchSchema,
       outputSchema: searchOutputSchema.shape,
       annotations: {
         title: 'Search EU law by title',
@@ -58,6 +59,7 @@ export function registerSearchTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params) => toCallToolResult(await handleEurlexSearch(params)),
+    async (params, { signal }) =>
+      toCallToolResult(await runWithSignal(signal, () => handleEurlexSearch(params))),
   );
 }

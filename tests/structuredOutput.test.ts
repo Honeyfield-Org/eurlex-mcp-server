@@ -18,7 +18,7 @@ const mock = vi.hoisted(() => ({
   preparatoryQuery: vi.fn(),
   effectDatesQuery: vi.fn(),
   citationsQuery: vi.fn(),
-  resolveEurovocLabel: vi.fn(),
+  resolveEurovocConcept: vi.fn(),
   eurovocQuery: vi.fn(),
   fetchConsolidated: vi.fn(),
   caseLawQuery: vi.fn(),
@@ -75,8 +75,10 @@ const metadataFull: MetadataResult = {
     { date: '2018-05-25', type: 'unknown', note: null },
   ],
   date_end_of_validity: null,
+  dates_end_of_validity: [],
   in_force: true,
   date_transposition: null,
+  dates_transposition: [],
   resource_type: 'REG',
   authors: ['European Parliament', 'Council of the European Union'],
   eurovoc_concepts: ['data protection'],
@@ -99,6 +101,7 @@ const citationsFull: CitationsResult = {
   ],
   total: 1,
   counts: { cites: 1, cited_by: 0 },
+  truncated: { cites: false, cited_by: true },
 }
 
 const caseLawFull: CaseLawResult = {
@@ -326,6 +329,7 @@ describe('structuredContent conformance', () => {
     const res = await client.callTool({ name: 'eurlex_citations', arguments: { celex_id: '32016R0679' } })
     const out = citationsOutputSchema.parse(res.structuredContent)
     expect(out.counts).toEqual({ cites: 1, cited_by: 0 })
+    expect(out.truncated).toEqual({ cites: false, cited_by: true })
   })
 
   it('eurlex_citations — edge: empty citations with zeroed counts', async () => {
@@ -334,6 +338,7 @@ describe('structuredContent conformance', () => {
       citations: [],
       total: 0,
       counts: { cites: 0, cited_by: 0 },
+      truncated: { cites: false, cited_by: false },
     }
     mock.citationsQuery.mockResolvedValueOnce(empty)
     const { client } = await connectedClient()
@@ -343,16 +348,18 @@ describe('structuredContent conformance', () => {
   })
 
   it('eurlex_by_eurovoc — happy: results + total', async () => {
-    mock.resolveEurovocLabel.mockResolvedValueOnce('http://eurovoc.europa.eu/4424')
+    const concept = { uri: 'http://eurovoc.europa.eu/5181', label: 'data protection', match: 'exact' }
+    mock.resolveEurovocConcept.mockResolvedValueOnce(concept)
     mock.eurovocQuery.mockResolvedValueOnce([searchHit])
     const { client } = await connectedClient()
     const res = await client.callTool({ name: 'eurlex_by_eurovoc', arguments: { concept: 'data protection' } })
     const out = eurovocOutputSchema.parse(res.structuredContent)
+    expect(out.concept).toEqual(concept)
     expect(out.total).toBe(1)
   })
 
   it('eurlex_by_eurovoc — edge: unresolved concept carries {results:[],total:0}', async () => {
-    mock.resolveEurovocLabel.mockResolvedValueOnce(null)
+    mock.resolveEurovocConcept.mockResolvedValueOnce(null)
     const { client } = await connectedClient()
     const res = await client.callTool({ name: 'eurlex_by_eurovoc', arguments: { concept: 'no such concept' } })
     expect(res.structuredContent).toEqual({ results: [], total: 0 })
@@ -429,6 +436,16 @@ describe('structuredContent conformance', () => {
     const out = transpositionOutputSchema.parse(res.structuredContent)
     expect(out.returned).toBe(1)
     expect(out.total_found).toBe(1)
+  })
+
+  it('eurlex_transposition — preserves the page and explicitly signals an unknown total', async () => {
+    mock.transpositionQuery.mockResolvedValueOnce({ ...transpositionFull, total_found: null })
+    const { client } = await connectedClient()
+    const res = await client.callTool({ name: 'eurlex_transposition', arguments: { celex_id: '32022L2555' } })
+    const out = transpositionOutputSchema.parse(res.structuredContent)
+    expect(out.total_found).toBeNull()
+    expect(out.returned).toBe(1)
+    expect(JSON.stringify(res.content)).toMatch(/unknown/i)
   })
 
   it('eurlex_transposition — edge: empty results', async () => {

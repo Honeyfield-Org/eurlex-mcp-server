@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import { fetchSchema, fetchInputSchema, fetchOutputSchema } from '../schemas/fetchSchema.js';
+import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import { cellarDocumentUrl } from '../services/identifiers.js';
 import type { FetchResult, ToolResult } from '../types.js';
@@ -16,9 +17,6 @@ export async function handleEurlexFetch(input: {
   offset: number;
 }): Promise<ToolResult<FetchResult>> {
   try {
-    // `server.tool(fetchSchema.shape)` registers only the per-field shape; the
-    // "exactly one of celex_id/eli/oj_ref" XOR is an object-level refinement that
-    // gets stripped there. Re-parse against the refined schema so it is enforced.
     const parsed = fetchInputSchema.parse(input);
 
     // Resolve whichever identifier was given to a CELEX ID (celex_id passes
@@ -68,7 +66,7 @@ export function registerFetchTool(server: McpServer): void {
     {
       description:
         'Fetches EU and EFTA documents. For General Court judgments and orders, a 404 triggers a lookup of the _EXT extract. Known extracts carry a note and may omit paragraphs. Use the returned celex_id for subsequent pages. Identify it by celex_id (e.g. "32024R1689"), by eli (e.g. "reg/2016/679" or a full ELI URL), or by oj_ref (post-2023 Official Journal reference, e.g. "OJ:L_202401689") — provide exactly one. A celex_id or eli identifies the original Official Journal text; for a consolidated version pass its CELEX (e.g. "02016R0679-20160504", the consolidated_celex from eurlex_consolidated) or its dated ELI. For multipart proposals, plain combines the text and xhtml returns successive markup documents separated by a blank line. Paginate long documents with offset and max_chars: pass the previous response\'s next_offset to continue reading until it is null.',
-      inputSchema: fetchSchema.shape,
+      inputSchema: fetchSchema,
       outputSchema: fetchOutputSchema.shape,
       annotations: {
         title: 'Fetch EU or EFTA document text',
@@ -78,6 +76,7 @@ export function registerFetchTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params) => toCallToolResult(await handleEurlexFetch(params)),
+    async (params, { signal }) =>
+      toCallToolResult(await runWithSignal(signal, () => handleEurlexFetch(params))),
   );
 }

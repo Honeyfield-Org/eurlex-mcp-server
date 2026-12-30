@@ -1,11 +1,6 @@
 import { z } from 'zod';
 
-/**
- * Input of `eurlex_guide`: none. Declared explicitly so tools/list builds its input schema
- * through the same Zod-to-JSON-Schema path as every other tool (schemaDialectShim and its
- * tests rely on that). Like everywhere else, only `.shape` is registered, so the SDK does
- * not enforce `.strict()`: unknown arguments are dropped, not rejected.
- */
+/** An explicit strict object also rejects arguments on this parameterless tool. */
 export const guideSchema = z.object({}).strict();
 
 /**

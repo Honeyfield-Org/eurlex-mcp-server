@@ -78,3 +78,31 @@ describe('Issue #48 – effect dates (live)', () => {
     expect(r.authors.some((a) => /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(a))).toBe(false)
   }, TIMEOUT)
 })
+
+describe('Audit A04 & A19 – transposition and end-of-validity dates (live)', () => {
+  it('NIS2 32022L2555 and MiFID II 32014L0065 expose all directive transposition dates (A04)', async () => {
+    const nis2 = await metadata('32022L2555')
+    expect(nis2.date_transposition).toBe('2024-10-17')
+    expect(nis2.dates_transposition).toEqual(['2024-10-17', '2024-10-18'])
+
+    const mifid = await metadata('32014L0065')
+    expect(mifid.date_transposition).toBe('2016-07-03')
+    expect(mifid.dates_transposition).toEqual(['2016-07-03', '2018-01-03', '2023-03-23'])
+  }, TIMEOUT)
+
+  it('PSD2 32015L2366 and Solvency II 32009L0138 preserve concrete end dates alongside 9999-12-31 without implying full invalidity (A04, A19)', async () => {
+    const psd2 = await metadata('32015L2366')
+    expect(psd2.date_transposition).toBe('2018-01-13')
+    expect(psd2.dates_transposition).toEqual(['2018-01-13'])
+    expect(psd2.date_end_of_validity).toBeNull()
+    expect(psd2.dates_end_of_validity.length).toBeGreaterThanOrEqual(1)
+    expect(psd2.dates_end_of_validity).not.toContain('9999-12-31')
+
+    const solvency = await metadata('32009L0138')
+    expect(solvency.date_transposition).toBe('2015-03-31')
+    expect(solvency.dates_transposition).toEqual(['2015-03-31'])
+    expect(solvency.date_end_of_validity).toBeNull()
+    expect(solvency.dates_end_of_validity.length).toBeGreaterThanOrEqual(1)
+    expect(solvency.dates_end_of_validity).not.toContain('9999-12-31')
+  }, TIMEOUT)
+})

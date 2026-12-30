@@ -234,24 +234,35 @@ describe('transpositionQuery()', () => {
     expect(bodies.some((b) => b.includes('authority/country/AUT>'))).toBe(true)
   })
 
-  it('T17 – a rejected COUNT query does not fail the call; total_found falls back to the returned entries', async () => {
-    const entries = [
-      nimRow('72022L2555AUT_1', 'AUT', 'NIS-Gesetz', '2025-01-02'),
-      nimRow('72022L2555DEU_2', 'DEU', 'NIS2-Umsetzungsgesetz', '2024-11-05'),
-    ]
+  it.each([0, -1, 1.5, NaN, Number.MAX_SAFE_INTEGER + 1])('keeps the page but rejects inconsistent COUNT %s', async total => {
+    mockResultsAndCount([nimRow('72022L2555AUT_1', 'AUT', 'NIS-Gesetz', '2025-01-02')], total)
+    const result = await new CellarClient().transpositionQuery(params({ limit: 1 }))
+    expect(result.returned).toBe(1)
+    expect(result.total_found).toBeNull()
+  })
+
+  it('rejects a positive count for an empty page', async () => {
+    mockResultsAndCount([], 1)
+    const result = await new CellarClient().transpositionQuery(params())
+    expect(result.total_found).toBeNull()
+  })
+
+  it('T17 – three HTTP 503s for COUNT keep the page and mark the total unknown', async () => {
+    const entries = [nimRow('72022L2555AUT_1', 'AUT', 'NIS-Gesetz', '2025-01-02')]
     mockFetch.mockImplementation(async (_url: string, options: RequestInit) => {
       const body = String(options.body)
       if (body.includes('COUNT(')) {
-        throw new Error('SPARQL endpoint error: 500')
+        return { ok: false, status: 503 }
       }
       return { ok: true, json: async () => ({ results: { bindings: entries } }) }
     })
-    const client = new CellarClient()
+    const client = new CellarClient({ retryDelayFn: async () => {} })
 
-    const result = await client.transpositionQuery(params())
+    const result = await client.transpositionQuery(params({ limit: 1 }))
 
-    expect(result.returned).toBe(2)
-    expect(result.total_found).toBe(result.results.length)
+    expect(mockFetch).toHaveBeenCalledTimes(4)
+    expect(result.returned).toBe(1)
+    expect(result.total_found).toBeNull()
     expect(result.results[0].celex).toBe('72022L2555AUT_1')
   })
 })

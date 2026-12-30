@@ -74,14 +74,7 @@ export const consolidatedSchema = z
 
 export type ConsolidatedInput = z.infer<typeof consolidatedSchema>;
 
-/**
- * Enforces "exactly one of celex_id / (doc_type + year + number)". This is an
- * object-level invariant that `server.tool(consolidatedSchema.shape)` cannot
- * express: the SDK only registers the per-field shape and strips refinements
- * on the object as a whole. The handler (tools/consolidated.ts) re-validates
- * input against this refined schema — via an explicit `.parse()` call it
- * documents the reason for — to actually enforce the invariant.
- */
+/** Accept either a CELEX or a complete document type, year and number. */
 export const consolidatedInputSchema = consolidatedSchema.superRefine((data, ctx) => {
   const hasCelex = data.celex_id !== undefined;
   const tripleFields = [data.doc_type, data.year, data.number];
@@ -132,8 +125,9 @@ export const consolidatedOutputSchema = z.object({
     .describe('Offset to request next, or null when there is no more content'),
   eli_url: z
     .string()
+    .nullable()
     .describe(
-      'ELI of the returned consolidated version (the act ELI plus the version date, e.g. "http://data.europa.eu/eli/dir/2015/2366/2025-01-17"); the act ELI when the version is undated',
+      'ELI that Cellar stores for the returned consolidated version, e.g. "http://data.europa.eu/eli/reg_impl/2015/2447/2026-07-01". null when it stores none: identify the version by consolidated_celex',
     ),
   consolidated_celex: z
     .string()

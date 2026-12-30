@@ -155,6 +155,42 @@ export function caseNumberTitleQuery(input: string): string {
   return `${prefix}${parsed.number}/${year}${suffix ? ' ' + suffix.toUpperCase() : ''}`;
 }
 
+/** Until 1989, titles name cases without a court prefix and often as "6-64" instead of "6/64". */
+function hasUnprefixedTitle(parsed: ParsedCaseNumber): boolean {
+  return parsed.court === 'C' && parsed.year <= 1900 + PRE_PREFIX_LAST_YY;
+}
+
+/** Title spellings to search for, before hyphen variants. Free text is returned unchanged. */
+export function caseNumberTitleQueries(input: string): string[] {
+  const query = caseNumberTitleQuery(input);
+  const parsed = parseCaseNumber(input);
+  if (!parsed || !hasUnprefixedTitle(parsed)) return [query];
+  const year = String(parsed.year).slice(-2);
+  return [...new Set([query, `${parsed.number}/${year}`, `${parsed.number}-${year}`])];
+}
+
+/** SPARQL-safe pattern for every sector-6 CELEX of the case, whatever its document type. */
+export function caseNumberCelexPattern(parsed: ParsedCaseNumber): string {
+  return `^6${parsed.year}${parsed.court}[A-Z]${String(parsed.number).padStart(4, '0')}`;
+}
+
+/**
+ * True if a ruling belongs to the case, by its CELEX or by its title (joined
+ * cases). The title must hold the whole number: "26-64" is not case 6/64.
+ */
+export function matchesCaseNumber(
+  parsed: ParsedCaseNumber,
+  ruling: { celex: string; title: string },
+): boolean {
+  if (new RegExp(caseNumberCelexPattern(parsed)).test(ruling.celex)) return true;
+  const hyphen = '[-\u2010\u2011\u2013]';
+  const year = String(parsed.year).slice(-2);
+  const number = hasUnprefixedTitle(parsed)
+    ? `(?<!\\d)(?<![TF]${hyphen})${parsed.number}(?:/|${hyphen})${year}`
+    : `(?<![A-Za-z0-9])${parsed.court}${hyphen}${parsed.number}/${year}`;
+  return new RegExp(`${number}(?!\\d)`, 'i').test(ruling.title);
+}
+
 /**
  * Expands a parsed CJEU case number into the candidate sector-6 CELEX IDs that
  * match the requested `court` and `type` filters (including `(01)`–`(05)`

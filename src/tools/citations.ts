@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import { citationsSchema, citationsOutputSchema } from '../schemas/citationsSchema.js';
+import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { CitationsResult, ToolResult } from '../types.js';
 import { toCallToolResult, toolError } from '../utils.js';
@@ -44,8 +45,8 @@ export function registerCitationsTool(server: McpServer): void {
     'eurlex_citations',
     {
       description:
-        'Finds citation relationships for an EU legal act: cites, cited_by, amends/amended_by, based_on/basis_for, repeals/repealed_by. direction="both" runs a balanced split so recent cited_by entries cannot crowd out cites results; the response\'s counts field reports how many of each side were found. The limit is divided evenly between the two directions and is not back-filled from the richer side, so direction="both" can return fewer than `limit` total results even when one side has more matches available.',
-      inputSchema: citationsSchema.shape,
+        'Finds citation relationships for an EU legal act: cites/cited_by, amends/amended_by, based_on/basis_for, repeals/repealed_by. Each CELEX and relationship pair appears once. counts reports entries returned per direction. truncated is true for omitted matches, false for a complete direction and null for an unrequested direction. direction="both" splits the limit evenly, giving the extra slot to cites. Unused slots stay empty except at limit 1, which returns an incoming match if there are no outgoing matches.',
+      inputSchema: citationsSchema,
       outputSchema: citationsOutputSchema.shape,
       annotations: {
         title: 'Find EU legal act citations',
@@ -55,6 +56,7 @@ export function registerCitationsTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params) => toCallToolResult(await handleEurlexCitations(params)),
+    async (params, { signal }) =>
+      toCallToolResult(await runWithSignal(signal, () => handleEurlexCitations(params))),
   );
 }

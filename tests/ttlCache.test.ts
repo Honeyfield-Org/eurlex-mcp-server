@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 
+import { runWithSignal } from '../src/services/cancellation.js'
 import { TtlCache } from '../src/services/ttlCache.js'
 
 describe('TtlCache', () => {
@@ -93,6 +94,21 @@ describe('TtlCache', () => {
 })
 
 describe('TtlCache size and in-flight limits', () => {
+  it('keeps the fresh value when an abandoned load ignores cancellation and finishes last', async () => {
+    const cache = new TtlCache<string>(5, 1000, () => 0)
+    const reader = new AbortController()
+    let finish!: (value: string) => void
+    const oldLoad = new Promise<string>(resolve => { finish = resolve })
+    const first = runWithSignal(reader.signal, () => cache.getOrLoad('key', () => oldLoad))
+    reader.abort()
+    await expect(first).rejects.toBe(reader.signal.reason)
+
+    await expect(cache.getOrLoad('key', async () => 'fresh')).resolves.toBe('fresh')
+    finish('stale')
+    await oldLoad
+    expect(cache.get('key')).toBe('fresh')
+  })
+
   it('accounts for replacement, eviction and expiry and skips oversized values', () => {
     let now = 0
     const cache = new TtlCache<string>(5, 10, () => now, { maxBytes: 5, sizeOf: s => s.length })

@@ -67,6 +67,57 @@ describe('Cellar case law and identifiers', () => {
     )
   }, 60_000)
 
+  it.each([
+    ['C-415/05 P', '62005CJ0402', '62005CC0415'],
+    ['C-318/04', '62004CJ0317', '62004CO0318'],
+  ])(
+    'finds the joined judgment and the direct document for %s',
+    async (query, judgment, direct) => {
+      const result = await client.caseLawQuery({
+        query,
+        court: 'any',
+        type: 'any',
+        language: 'ENG',
+        limit: 50,
+      })
+      expect(result.note).toBeUndefined()
+      expect(result.results.map((r) => r.celex)).toEqual(
+        expect.arrayContaining([judgment, direct]),
+      )
+    },
+    100_000,
+  )
+
+  it('combines a pre-1989 case number with CELEX or ECLI', async () => {
+    const base = { court: 'any', type: 'any', language: 'ENG', limit: 50 }
+    for (const anchor of [{ celex_id: '61964CJ0006' }, { ecli: 'ECLI:EU:C:1964:66' }]) {
+      const match = await client.caseLawQuery({ ...base, query: '6/64', ...anchor })
+      expect(match.results.map((r) => r.celex)).toEqual(['61964CJ0006'])
+      const contradiction = await client.caseLawQuery({ ...base, query: '26/64', ...anchor })
+      expect(contradiction.total).toBe(0)
+    }
+  }, 60_000)
+
+  it('keeps the subparagraph of an explicit provision code', async () => {
+    const search = (provision: string) =>
+      client.caseLawQuery({
+        related_celex: '32016R0679',
+        provision,
+        court: 'any',
+        type: 'any',
+        language: 'ENG',
+        limit: 50,
+      })
+    const first = await search('A06P1L1LF')
+    expect(first.total).toBeGreaterThan(0)
+    for (const { results } of [first, await search('A06P1L2LF')]) {
+      const other = results === first.results ? /^A06P1L1(PT|L)F/ : /^A06P1L2(PT|L)F/
+      for (const r of results) {
+        expect(r.provision_match?.provisions.every((code) => other.test(code))).toBe(true)
+      }
+    }
+  }, 60_000)
+
   it('resolves a localized EUR-Lex link to the same act as its short ELI', async () => {
     expect(
       await client.resolveEliToCelex('https://eur-lex.europa.eu/eli/REG/2016/679/OJ/eng'),

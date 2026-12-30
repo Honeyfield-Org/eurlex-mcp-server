@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
+  caseNumberTitleQueries,
   caseNumberToCelexCandidates,
+  matchesCaseNumber,
   parseCaseNumber,
 } from '../src/services/caseNumber.js'
 
@@ -195,5 +197,42 @@ describe('caseNumberToCelexCandidates()', () => {
         { court: 'COURT_JUSTICE', type: 'any' },
       ),
     ).toEqual([])
+  })
+})
+
+describe('caseNumberTitleQueries()', () => {
+  it.each([
+    ['C-415/05 P', ['C-415/05 P']],
+    ['6/64', ['6/64', '6-64']],
+    ['C-58/64', ['C-58/64', '58/64', '58-64']],
+    ['Schrems', ['Schrems']],
+  ])('CN15 – %s', (input, expected) => {
+    expect(caseNumberTitleQueries(input)).toEqual(expected)
+  })
+})
+
+describe('matchesCaseNumber()', () => {
+  const matches = (input: string, title: string, celex = '61999CJ9999') =>
+    matchesCaseNumber(parseCaseNumber(input)!, { celex, title })
+
+  it('CN16 – accepts the number in a joined title, with any hyphen', () => {
+    expect(matches('C-415/05 P', 'Joined cases C-402/05 P and C-415/05 P.')).toBe(true)
+    expect(matches('C-415/05', 'Joined cases C\u2011402/05 P and C\u2011415/05 P.')).toBe(true)
+    expect(matches('58/64', 'Joined cases 56 and 58-64.')).toBe(true)
+    expect(matches('6/64', 'Case 6/64.')).toBe(true)
+  })
+
+  it('CN17 – rejects longer numbers and other courts', () => {
+    expect(matches('6/64', 'Case 26-64.')).toBe(false)
+    expect(matches('6/64', 'Case 6-641.')).toBe(false)
+    expect(matches('C-15/05', 'Case C-415/05 P.')).toBe(false)
+    expect(matches('C-315/01', 'Case T-315/01.')).toBe(false)
+    expect(matches('26/89', 'Case T-26/89.')).toBe(false)
+  })
+
+  it('CN18 – accepts any document type of the case by CELEX', () => {
+    expect(matches('6/64', '', '61964CJ0006')).toBe(true)
+    expect(matches('T-201/04', '', '62004TO0201(02)')).toBe(true)
+    expect(matches('6/64', '', '61964CJ0026')).toBe(false)
   })
 })

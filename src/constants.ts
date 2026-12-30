@@ -31,6 +31,9 @@ export const MAX_CHARS_MIN = 1000;
 export const MAX_CHARS_DEFAULT = 20000;
 export const MAX_CHARS_LIMIT = 50000;
 export const REQUEST_TIMEOUT_MS = 30000;
+// Wait this long for a notice, case details or the NIM count, or until the
+// base query answers if that takes longer. MCP clients give up after 60s by default.
+export const OPTIONAL_QUERY_TIMEOUT_MS = 15000;
 export const SESSION_TTL_MS = 30 * 60 * 1000;
 
 // Retry policy for Cellar SPARQL/REST calls: retry on network errors, timeouts,
@@ -67,11 +70,6 @@ export const EUROVOC_LABEL_CACHE_MAX_ENTRIES = 500;
 export const CONSOLIDATED_CELEX_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 export const CONSOLIDATED_CELEX_CACHE_MAX_ENTRIES = 500;
 
-// Upper bound on the consolidated versions listed per act (issue #85). The
-// list is newest first, so a cap only drops the oldest versions, which never
-// decide which one applies today. 100 is the shape verified live on
-// 2026-12-03 (Accounting Directive: 9 versions).
-export const CONSOLIDATED_VERSIONS_LIMIT = 100;
 // Consolidation dates ("-YYYYMMDD" CELEX suffix) are EU calendar dates, so
 // "today" is taken in Brussels time when deciding which version applies.
 export const CONSOLIDATION_TIME_ZONE = 'Europe/Brussels';

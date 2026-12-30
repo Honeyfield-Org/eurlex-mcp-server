@@ -18,7 +18,7 @@ export const sparqlSchema = z
       .describe(
         'A raw SPARQL 1.1 query against the EU Publications Office (Cellar) endpoint. ' +
           'Read-only: only SELECT and ASK are accepted (SPARQL Update and federated SERVICE ' +
-          'clauses are rejected). If a SELECT has no top-level LIMIT one is appended automatically; ' +
+          'clauses are rejected). If a SELECT has no top-level LIMIT one is added automatically; ' +
           'a top-level LIMIT above 100 is rejected. Uses the CDM ontology — call the eurlex_guide ' +
           'tool for the property cheat sheet. Example: ' +
           'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#> ' +
@@ -34,7 +34,7 @@ export type SparqlInput = z.infer<typeof sparqlSchema>;
  * Output of eurlex_sparql. Mirrors a SPARQL 1.1 JSON result and layers on the
  * tool's row accounting. SELECT populates vars/bindings and numeric row_count/
  * returned_rows; ASK populates boolean and leaves those null. `truncated` is
- * always present; `limit_added` appears only when the tool auto-appended LIMIT.
+ * always present; `limit_added` appears only when the tool auto-added LIMIT.
  * `bindings` holds raw SPARQL binding objects unchanged (no per-cell reshaping),
  * so each row is an open object of arbitrary keys.
  */
@@ -55,5 +55,5 @@ export const sparqlOutputSchema = z.object({
   limit_added: z
     .literal(true)
     .optional()
-    .describe('Present (true) only when the tool auto-appended the default LIMIT'),
+    .describe('Present (true) only when the tool auto-added the default LIMIT'),
 });

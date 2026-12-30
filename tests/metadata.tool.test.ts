@@ -48,8 +48,10 @@ const mockResult = {
   date_application: null,
   dates_effect: [{ date: '2024-08-01', type: 'unknown', note: null }],
   date_end_of_validity: null,
+  dates_end_of_validity: [],
   in_force: true,
   date_transposition: null,
+  dates_transposition: [],
   resource_type: 'REG',
   authors: ['European Parliament', 'Council of the European Union'],
   eurovoc_concepts: ['artificial intelligence', 'high risk'],
@@ -118,8 +120,10 @@ describe('handleEurlexMetadata()', () => {
     expect(parsed).toHaveProperty('date_application')
     expect(parsed).toHaveProperty('dates_effect')
     expect(parsed).toHaveProperty('date_end_of_validity')
+    expect(parsed).toHaveProperty('dates_end_of_validity')
     expect(parsed).toHaveProperty('in_force')
     expect(parsed).toHaveProperty('date_transposition')
+    expect(parsed).toHaveProperty('dates_transposition')
     expect(parsed).toHaveProperty('resource_type')
     expect(parsed).toHaveProperty('authors')
     expect(parsed).toHaveProperty('eurovoc_concepts')
@@ -132,6 +136,8 @@ describe('handleEurlexMetadata()', () => {
     expect(Array.isArray(parsed.directory_codes)).toBe(true)
     expect(Array.isArray(parsed.legal_basis)).toBe(true)
     expect(Array.isArray(parsed.dates_effect)).toBe(true)
+    expect(Array.isArray(parsed.dates_end_of_validity)).toBe(true)
+    expect(Array.isArray(parsed.dates_transposition)).toBe(true)
   })
 
   // -------------------------------------------------------------------------
@@ -332,6 +338,21 @@ describe('handleEurlexMetadata() – effect dates from the Cellar notice', () =>
 
     const result = await handleEurlexMetadata({ celex_id: '32024R1689', language: 'ENG' })
     expect(result.structuredContent).toEqual(mockResult)
+  })
+
+  it('clears heuristic date_entry_into_force when notice classifies the only date as application (A19)', async () => {
+    mockMetadataQuery.mockResolvedValueOnce(mockResult)
+    mockEffectDatesQuery.mockResolvedValueOnce([
+      { date: '2024-08-01', type: 'application', note: 'See Art 113' },
+    ])
+
+    const result = await handleEurlexMetadata({ celex_id: '32024R1689', language: 'ENG' })
+    expect(result.isError).toBeUndefined()
+    expect(metadataOutputSchema.parse(result.structuredContent)).toMatchObject({
+      date_entry_into_force: null,
+      date_application: '2024-08-01',
+      dates_effect: [{ date: '2024-08-01', type: 'application', note: 'See Art 113' }],
+    })
   })
 })
 

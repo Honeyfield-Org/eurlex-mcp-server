@@ -6,6 +6,7 @@ import {
   SPARQL_RESPONSE_CHAR_BUDGET,
 } from '../constants.js';
 import { sparqlSchema, sparqlOutputSchema } from '../schemas/sparqlSchema.js';
+import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { SparqlRawResult, ToolResult } from '../types.js';
 import { toCallToolResult, toolError } from '../utils.js';
@@ -64,8 +65,8 @@ const QUERY_FORM_RE = /\b(SELECT|ASK|CONSTRUCT|DESCRIBE)\b/i;
  * the now-bare SELECT/SERVICE are plain text → correctly rejected. Net effect: this
  * only ever OVER-blocks (turns a `\<char>` into whitespace), never under-blocks.
  *
- * The remaining alternatives (unchanged): string forms come before the comment rule
- * so a "#" inside a literal is not read as a comment, and the IRIREF rule (before the
+ * The remaining alternatives: string forms come before the comment rule so a "#"
+ * inside a literal is not read as a comment, and the IRIREF rule (before the
  * comment rule) is why "#" inside `<...cdm#>` is not a comment either. The IRIREF
  * char class approximates the SPARQL grammar's: it forbids whitespace (\s) and
  * `<>"{}|^`\`. Forbidding whitespace is the load-bearing part — the `<` / `<=`
@@ -74,30 +75,34 @@ const QUERY_FORM_RE = /\b(SELECT|ASK|CONSTRUCT|DESCRIBE)\b/i;
  * keyword like SERVICE, so scrubbing never hides a live keyword. (The grammar also
  * excludes sub-space control chars, which never occur in a real query; \s omits them,
  * which also satisfies the no-control-regex lint.)
+ *
+ * Identifier alternatives (variables `?x`/`$x`, blank node labels `_:b`, prefixed
+ * names `ex:service`/`service:`/`:add`, and language tags `@en`) follow strings,
+ * IRIs, and comments so identifiers containing keyword words (e.g. `?service`,
+ * `PREFIX describe:`, `ex:delete`) are never mistaken for SPARQL keywords or query
+ * forms, and `PREFIX select:` cannot mask a `CONSTRUCT` query. Dots are deliberately
+ * excluded from prefixed local names so a missing space after a triple-ending `.`
+ * (`ex:foo.SERVICE`) can never swallow a following keyword.
  */
 const SCRUB_TOKEN_RE =
-  /\\[\s\S]|'''(?:\\.|[^\\])*?'''|"""(?:\\.|[^\\])*?"""|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|<[^<>"{}|^`\\\s]*>|#[^\n]*/g;
+  /\\[\s\S]|'''(?:\\.|[^\\])*?'''|"""(?:\\.|[^\\])*?"""|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|<[^<>"{}|^`\\\s]*>|#[^\n]*|[?$][\p{L}\p{N}\p{Pc}\p{Mn}\u00B7]+|_:[\p{L}\p{N}_][\p{L}\p{N}_-]*|(?:[\p{L}][\p{L}\p{N}_-]*)?:(?:[\p{L}\p{N}_:][\p{L}\p{N}_:-]*)?|@[A-Za-z]+(?:-[A-Za-z0-9]+)*/gu;
 
 /**
- * Returns the query with every string literal, line comment and IRIREF replaced by
- * a single space. Whole-word keyword detection and brace-depth counting then run on
- * the result, so a keyword or brace that only appears inside a literal/comment/IRI
- * is ignored. This is why a legitimate query with the word "DELETE" inside a title
- * FILTER string is accepted while an actual DELETE operation is not.
+ * Returns the query with every string literal, line comment, IRIREF, and
+ * non-keyword identifier (variables, blank nodes, prefixed names, language tags)
+ * replaced by spaces of the exact same length (preserving line breaks).
+ * Whole-word keyword detection and brace-depth counting then run on the result,
+ * and character indices map 1-to-1 back to the original query for grammar-aware
+ * LIMIT insertion.
  *
- * Honesty about limits (per the task brief): for a WELL-FORMED query this matches
- * the SPARQL grammar's own tokenization, so it never *under*-blocks (never hides a
- * live keyword). It can *over*-block in rare edge cases — e.g. a PREFIX literally
- * named `service:`, a variable named `?add`, or a prefixed local name using a
- * PN_LOCAL_ESC escape (`ex:a\#b` → the `\#` becomes a space, splitting the name in
- * this DETECTION copy only) — which the brief deems acceptable. The over-block never
- * reaches the endpoint: only this scrubbed copy is inspected; the ORIGINAL query is
- * what executes.
- * A malformed query (e.g. an unterminated string) is a SPARQL syntax error the
- * endpoint rejects regardless, so a mis-scrub there executes nothing.
+ * For a WELL-FORMED query this matches the SPARQL grammar's own tokenization, so
+ * it never *under*-blocks (never hides a live keyword). Only this scrubbed copy is
+ * inspected; the ORIGINAL query is what executes. A malformed query (e.g. an
+ * unterminated string) is a SPARQL syntax error the endpoint rejects regardless,
+ * so a mis-scrub there executes nothing.
  */
 export function scrubSparql(query: string): string {
-  return query.replace(SCRUB_TOKEN_RE, ' ');
+  return query.replace(SCRUB_TOKEN_RE, (token) => token.replace(/[^\n\r]/g, ' '));
 }
 
 /**
@@ -122,6 +127,25 @@ function findTopLevelLimit(scrubbed: string): number | null {
 }
 
 /**
+ * Finds the character offset of the query's TOP-LEVEL (brace-depth 0) trailing
+ * `VALUES` clause, or null when none is present. Because scrubSparql() preserves
+ * exact character offsets, the returned index slices the original query so an
+ * automatic `LIMIT` can be placed before `VALUES` (SPARQL 1.1 grammar:
+ * SolutionModifier precedes ValuesClause).
+ */
+function findTopLevelValues(scrubbed: string): number | null {
+  const re = /\{|\}|\bVALUES\b/gi;
+  let depth = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(scrubbed)) !== null) {
+    if (match[0] === '{') depth++;
+    else if (match[0] === '}') depth = Math.max(0, depth - 1);
+    else if (depth === 0) return match.index;
+  }
+  return null;
+}
+
+/**
  * Validates a raw SPARQL query against the read-only policy and normalizes its
  * LIMIT, returning the query to actually execute. Throws an Error with a clear,
  * user-facing message on any rejection (the handler turns it into a tool error).
@@ -129,9 +153,10 @@ function findTopLevelLimit(scrubbed: string): number | null {
  * Policy:
  *  - reject any forbidden keyword (SPARQL Update or SERVICE);
  *  - accept only SELECT or ASK query forms (CONSTRUCT/DESCRIBE rejected);
- *  - for SELECT: append `LIMIT {default}` when there is no top-level LIMIT, and
- *    reject a top-level LIMIT above the maximum. ASK takes no LIMIT, so it is
- *    passed through untouched.
+ *  - for SELECT: insert `LIMIT {default}` when there is no top-level LIMIT (before
+ *    any trailing top-level VALUES clause per SPARQL 1.1 grammar), and reject a
+ *    top-level LIMIT above the maximum. ASK takes no LIMIT, so it is passed
+ *    through untouched.
  */
 export function validateAndPrepareSparql(query: string): { query: string; limitAdded: boolean } {
   const scrubbed = scrubSparql(query);
@@ -170,6 +195,16 @@ export function validateAndPrepareSparql(query: string): { query: string; limitA
       );
     }
     return { query, limitAdded: false };
+  }
+
+  const valuesIndex = findTopLevelValues(scrubbed);
+  if (valuesIndex !== null) {
+    const before = query.slice(0, valuesIndex).trimEnd();
+    const after = query.slice(valuesIndex);
+    return {
+      query: `${before}\nLIMIT ${SPARQL_DEFAULT_LIMIT}\n${after}`,
+      limitAdded: true,
+    };
   }
 
   return { query: `${query.trimEnd()}\nLIMIT ${SPARQL_DEFAULT_LIMIT}`, limitAdded: true };
@@ -275,8 +310,8 @@ export function registerSparqlTool(server: McpServer): void {
     'eurlex_sparql',
     {
       description:
-        'Expert escape hatch: run a raw, read-only SPARQL 1.1 query directly against the EU Publications Office (Cellar) endpoint when the higher-level tools (eurlex_search, eurlex_metadata, eurlex_citations, eurlex_case_law, eurlex_transposition, eurlex_summary, …) cannot express what you need. Requires knowledge of the CDM ontology — CALL THE eurlex_guide TOOL FIRST for the property cheat sheet (celex, title, language, dates, citations, case law, transposition, summaries). Only SELECT and ASK are allowed; SPARQL Update (INSERT/DELETE/…) and federated SERVICE clauses are rejected before the query is sent. A SELECT with no top-level LIMIT gets LIMIT 50 appended (set limit_added); a top-level LIMIT above 100 is rejected. The response mirrors SPARQL JSON — vars + bindings for SELECT, boolean for ASK — plus row_count and a truncated flag (whole rows are dropped past ~40k characters). Match exact CELEX/ECLI literals as typed "..."^^xsd:string (and ELI literals as "..."^^xsd:anyURI) so Virtuoso uses its index — avoid FILTER(STR(?x) = "..."). Example: PREFIX cdm: <http://publications.europa.eu/ontology/cdm#> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?w WHERE { ?w cdm:resource_legal_id_celex "32016R0679"^^xsd:string . } LIMIT 1',
-      inputSchema: sparqlSchema.shape,
+        'Expert escape hatch: run a raw, read-only SPARQL 1.1 query directly against the EU Publications Office (Cellar) endpoint when the higher-level tools (eurlex_search, eurlex_metadata, eurlex_citations, eurlex_case_law, eurlex_transposition, eurlex_summary, …) cannot express what you need. Requires knowledge of the CDM ontology — CALL THE eurlex_guide TOOL FIRST for the property cheat sheet (celex, title, language, dates, citations, case law, transposition, summaries). Only SELECT and ASK are allowed; SPARQL Update (INSERT/DELETE/…) and federated SERVICE clauses are rejected before the query is sent. A SELECT with no top-level LIMIT gets a default LIMIT of 50 before any trailing VALUES clause (limit_added=true); a top-level LIMIT above 100 is rejected. The response mirrors SPARQL JSON — vars + bindings for SELECT, boolean for ASK — plus row_count and a truncated flag (whole rows are dropped past ~40k characters). Match exact CELEX/ECLI literals as typed "..."^^xsd:string (and ELI literals as "..."^^xsd:anyURI) so Virtuoso uses its index — avoid FILTER(STR(?x) = "..."). Example: PREFIX cdm: <http://publications.europa.eu/ontology/cdm#> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?w WHERE { ?w cdm:resource_legal_id_celex "32016R0679"^^xsd:string . } LIMIT 1',
+      inputSchema: sparqlSchema,
       outputSchema: sparqlOutputSchema.shape,
       annotations: {
         title: 'Run a raw read-only SPARQL query',
@@ -286,6 +321,7 @@ export function registerSparqlTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params) => toCallToolResult(await handleEurlexSparql(params)),
+    async (params, { signal }) =>
+      toCallToolResult(await runWithSignal(signal, () => handleEurlexSparql(params))),
   );
 }

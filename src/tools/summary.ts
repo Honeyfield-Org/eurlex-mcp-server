@@ -3,6 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { EURLEX_BASE } from '../constants.js';
 import { LANGUAGE_ISO_MAP } from '../languages.js';
 import { summarySchema, summaryOutputSchema } from '../schemas/summarySchema.js';
+import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { SummaryMeta, SummaryNotFound, SummaryResult, ToolResult } from '../types.js';
 import { processContent, toCallToolResult, toolError } from '../utils.js';
@@ -113,7 +114,7 @@ export function registerSummaryTool(server: McpServer): void {
     {
       description:
         'Returns the EU\'s official plain-language summary (LEGISSUM) of a legal act — a short editorial overview written for non-lawyers ("what is the aim", "key points", "from when does it apply"), NOT the binding legal text. Input is the act\'s celex_id (e.g. "32016R0679" for the GDPR, "32022R2065" for the Digital Services Act) and a language (any of the 24 official EU languages; summaries are usually available in all of them). Output is the summary text (plain, HTML stripped) plus its LEGISSUM id, title, last-update date, an obsolete flag, and source_url (the EUR-Lex summary page). Long summaries paginate via max_chars/offset exactly like eurlex_fetch — pass the previous response\'s next_offset to continue. Several thousand major acts have a summary; many acts have none (you get a clear "no summary" message). When an act has several summaries the most current non-obsolete one is returned and the rest are listed in other_summaries. For the full legal text use eurlex_fetch; for structured metadata use eurlex_metadata.',
-      inputSchema: summarySchema.shape,
+      inputSchema: summarySchema,
       outputSchema: summaryOutputSchema.shape,
       annotations: {
         title: 'Get the plain-language summary of an EU act',
@@ -123,6 +124,7 @@ export function registerSummaryTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params) => toCallToolResult(await handleEurlexSummary(params)),
+    async (params, { signal }) =>
+      toCallToolResult(await runWithSignal(signal, () => handleEurlexSummary(params))),
   );
 }
