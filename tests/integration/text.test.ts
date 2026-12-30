@@ -134,6 +134,15 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
     expect(plain).toContain('ü')
   }, 60_000)
 
+  it.each([
+    ['62004CC0346', 'DEU', '9. März 2006(1)'],
+    ['62008CC0203', 'SWE', '17 december 2009(1)'],
+    ['62008CC0203', 'ITA', '17 dicembre 2009 (1)'],
+  ] as const)('%s in %s keeps one note after an entity-encoded date', async (id, language, date) => {
+    const plain = await sharedCellarClient.fetchDocument(id, language, 'plain')
+    expect(plain).toContain(date)
+  }, 60_000)
+
   it.each(['DEU', 'ENG', 'FRA'])('keeps the power in Article 51 of the AI Act in %s (A01)', async (language) => {
     const input = { celex_id: '32024R1689', language }
     const result = await handleEurlexStructure(input)

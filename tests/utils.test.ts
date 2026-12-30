@@ -196,6 +196,27 @@ describe('stripHtml() — numeric powers (audit 2026-12-30, A01)', () => {
     expect(stripHtml(raw)).toBe('delivered on 8 June 2006 (1)')
   })
 
+  it.each([
+    ['9. M&auml;rz 2006', '9. März 2006(1)'], // 62004CC0346 DEU
+    ['9&#951;&#962; Μαρτίου 2006&nbsp;', '9ης Μαρτίου 2006 (1)'], // 62004CC0346 ELL
+    ['1<SUP>er</SUP> mars 2007&nbsp;', '1er mars 2007 (1)'],
+    ['8&nbsp;June&nbsp;2006', '8 June 2006(1)'],
+    ['8 June 2006&nbsp;', '8 June 2006 (1)'],
+    ['9.&#160;M&#xE4;rz 2006', '9. März 2006(1)'],
+    ['&amp;lt; 9. M&auml;rz 2006', '&lt; 9. März 2006(1)'],
+    // 62008CC0203 SPA, FIN, HUN and LAV
+    ['17 de diciembre de 2009&nbsp;', '17 de diciembre de 2009 (1)'],
+    ['17 p&auml;iv&auml;n&auml; joulukuuta 2009 ', '17 päivänä joulukuuta 2009 (1)'],
+    ['2009. december 17.', '2009. december 17.(1)'],
+    ['2009.&nbsp;gada 17.&nbsp;decembr&#299;&nbsp;', '2009. gada 17. decembrī (1)'],
+    ['9 &times; 2006', '9 × 2006^1(1)'],
+    ['9&nbsp;x&nbsp;2006', '9 x 2006^1(1)'],
+    ['10 divided by 2000', '10 divided by 2000^1(1)'],
+  ])('distinguishes date notes from powers after decoding %s', (before, plain) => {
+    const note = '<SUP>1</SUP>(<A HREF="#Footnote1" NAME="Footref1">1</A>)'
+    expect(stripHtml(before + note)).toBe(plain)
+  })
+
   it('never makes the text longer than its markup (cache size estimate)', () => {
     const raw = '10<sup>2</sup>'
     expect(stripHtml(raw).length).toBeLessThanOrEqual(raw.length)

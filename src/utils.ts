@@ -16,10 +16,24 @@ const TAG_STRIPPERS: RegExp[] = [
 
 // Older opinions repeat the note after a date, as in 62008CC0203:
 // 17. Dezember 2009<SUP>1</SUP>(<A HREF="#Footnote1" ...>1</A>).
-// Require the day and month too. A decimal like 1.2000 can have a real
-// exponent that happens to match the next footnote number.
-const DUPLICATE_DATE_NOTE =
-  /(\b\d{1,2}\.?\s+\p{L}+\.?\s+(?:19|20)\d{2}\s*<sup\b[^>]*>)\s*(\d+)\s*(?=<\/sup>\s*\(\s*<a\b[^>]*\shref=["']#Footnote\2["'][^>]*>\s*\2\s*<\/a>\s*\))/giu;
+const REPEATED_NOTE =
+  /(<sup\b[^>]*>)\s*(\d+)\s*(?=<\/sup>\s*\(\s*<a\b[^>]*\shref=["']#Footnote\2["'][^>]*>\s*\2\s*<\/a>\s*\))/gi;
+
+function deduplicateDateNotes(html: string): string {
+  return html.replace(REPEATED_NOTE, (match, tag: string, _number: string, at: number) => {
+    // Decode only the context for matching (M&auml;rz, &nbsp;). Keep the
+    // source encoded until stripHtml decodes the final text once.
+    const context = stripMarkup(html.slice(Math.max(0, at - 300), at));
+    const before = decodeHTMLStrict(context.slice(context.lastIndexOf('\r') + 1)).trimEnd();
+    // A year alone could be part of a power like 1.2000^2. Require the
+    // day and month as well, including year-first Hungarian and Latvian dates.
+    const dayFirst =
+      /\b\d{1,2}(?:er|ης)?\.?\s+(?:(?:de|päivänä)\s+)?\p{L}{3,}\.?\s+(?:de\s+)?(?:19|20)\d{2}$/iu;
+    const yearFirst =
+      /\b(?:19|20)\d{2}\.\s+(?:\p{L}{3,}\s+\d{1,2}\.|gada\s+\d{1,2}\.\s+\p{L}{3,})$/iu;
+    return dayFirst.test(before) || yearFirst.test(before) ? tag : match;
+  });
+}
 
 // A superscript that holds nothing but a (signed) number. The callback in
 // markPowers decides whether the tag is a superscript and whether it is a power.
@@ -78,7 +92,7 @@ function stripMarkup(text: string): string {
 
 function stripTags(html: string): string {
   // Reserve CR for block boundaries so source newlines remain distinguishable.
-  const source = markPowers(html.replace(/\r\n?/g, '\n').replace(DUPLICATE_DATE_NOTE, '$1'));
+  const source = markPowers(deduplicateDateNotes(html.replace(/\r\n?/g, '\n')));
   let text = stripMarkup(source);
   // Fold source wraps only between text on both sides, after inline tags
   // are gone. Keep unmarked plain text and the blank lines around judgment
