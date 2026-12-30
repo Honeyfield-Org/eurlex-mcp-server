@@ -178,17 +178,33 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
   }, 60_000)
 
   it.each([
-    ['62002CC0414', 46, 3, '3. Article 213 states:'], // A08
-    ['62004TJ0276', 145, 1, '1. By Decision 93/82/EEC'], // A12
-    ['61976CV0001', 22, 1, '1 THE OBJECT OF THE SYSTEM'], // A12
-  ] as const)('%s lists its own paragraphs only (A08, A12)', async (celex_id, count, n, text) => {
+    ['62002CC0414', 46, 3, ['3. Article 213 states:']], // A08
+    ['62004TJ0276', 145, 1, ['1. By Decision 93/82/EEC']], // A12
+    ['61976CV0001', 22, 1, ['1 THE OBJECT OF THE SYSTEM']], // A12
+    ['62007CJ0303', 77, 77, ['77. Since these proceedings']],
+    ['62006CJ0373', 48, 1, ['1. By their appeals']],
+    // The quoted directive repeats numbers 2–6, so the count alone can still be correct.
+    ['62008CJ0075', 67, 2, [
+      '2. The reference has been made',
+      '3. Article 2(1) of Directive 85/337',
+      '4. Article 4 of Directive 85/337',
+      '5. Article 6 of Directive 85/337',
+      '6. Article 9 of Directive 85/337',
+    ]],
+  ] as const)('%s lists its own paragraphs only (A08, A12, #141)', async (
+    celex_id, count, first, starts,
+  ) => {
     const result = await handleEurlexStructure({ celex_id, language: 'ENG' })
     const plain = await sharedCellarClient.fetchDocument(celex_id, 'ENG', 'plain')
-    const { outline } = result.structuredContent!
+    const { outline, total_headings } = result.structuredContent!
+    expect(total_headings).toBe(count)
     expect(outline.map((e) => e.label)).toEqual(
       Array.from({ length: count }, (_, i) => `Paragraph ${i + 1}`),
     )
-    expect(plain.startsWith(text, outline[n - 1].offset)).toBe(true)
+    for (const [i, text] of starts.entries()) {
+      const { offset } = outline[first - 1 + i]
+      expect(plain.slice(offset, offset + text.length)).toBe(text)
+    }
   }, 60_000)
 
   it('lists no quoted articles or headnotes as headings of a judgment (A11, A12)', async () => {

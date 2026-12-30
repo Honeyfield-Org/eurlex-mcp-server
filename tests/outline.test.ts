@@ -521,6 +521,31 @@ describe('parseOutline() — audit 2026-12-30', () => {
     expect(entries[11].offset).toBe(plain.indexOf('12. Finding'))
   })
 
+  it.each([
+    ['62008CJ0075', '<p>‘1. Scope</p><p>2. Notice</p><p>3. Criteria</p><p>4. Access’</p>'],
+    ['62006CJ0373', '<p>‘105 First</p><p>…</p><p>108 Next</p><p>109 Also</p><p>110 Finally</p><p>134 Costs’</p>'],
+  ])('A12 – keeps dotted judgment offsets across a numbered quotation (%s)', (_, quote) => {
+    const grounds = list(12, 'Finding').replace('<p>4.', quote + '<p>4.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries.map((e) => [e.label, e.offset])).toEqual(
+      Array.from({ length: 12 }, (_, i) => [
+        `Paragraph ${i + 1}`, plain.indexOf(`${i + 1}. Finding`),
+      ]),
+    )
+  })
+
+  // 62007CJ0303 closes the first quotation with a left mark. 62007CJ0113 repeats 1 in a subheading.
+  it('A12 – keeps judgment paragraphs between two quotations with different closing marks', () => {
+    const grounds = list(12, 'Finding')
+      .replace('<p>7.', '<p>‘(i) companies in Luxembourg</p><p>(m) companies in Finland‘.</p><p>7.')
+      .replace('<p>9.', '<p>‘The following are liable:</p><p>(2) a non-resident’.</p><p>9.')
+      .replace('<p>12.', '<p>1. The first plea</p><p>12.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries.map((e) => e.offset)).toEqual(
+      Array.from({ length: 12 }, (_, i) => plain.indexOf(`${i + 1}. Finding`)),
+    )
+  })
+
   it('A12 – does not use headnotes, orders or a short list of submissions (61964CJ0006, 61964CJ0021)', () => {
     expect(outline(judgment('<p>THE COURT FINDS</p>'), true).labels).toEqual([])
     expect(outline(judgment(list(5, 'Submission', ' .')), true).labels).toEqual([])

@@ -437,6 +437,33 @@ function paragraphSequence(markers: ParagraphMarker[], inline: boolean): Paragra
 /** Shorter dotted lists in the grounds are submissions or quotations (61964CJ0021). */
 const MIN_DOTTED_PARAGRAPHS = 10;
 
+// A quoted provision can contain the next expected number (62008CJ0075).
+// Only skip complete block quotations. An unmatched opening mark must not
+// hide the rest of the judgment.
+function quotedLines(lines: string[], grounds: (line: number) => boolean): Set<number> {
+  // 62007CJ0303 uses a left single quote at both ends of a passage.
+  const endings: Record<string, string> = { '‘': '’‘', '«': '»', '“': '”', '„': '“' };
+  const quoted = new Set<number>();
+  let start = -1;
+  let close = '';
+  for (const [i, line] of lines.entries()) {
+    if (!grounds(i)) continue;
+    const text = line.trim();
+    const end = endings[text[0]];
+    if (end && text.length > 1) {
+      start = i;
+      close = end;
+    }
+    if (!close) continue;
+    const last = text.replace(/[.,;:!?]$/, '').at(-1);
+    if (last && close.includes(last)) {
+      for (let j = start; j <= i; j++) quoted.add(j);
+      close = '';
+    }
+  }
+  return quoted;
+}
+
 /**
  * Competing layouts must stay separate: a summary or list can also start at 1.
  * `grounds` tells whether a line belongs to the grounds of a judgment.
@@ -467,35 +494,43 @@ function paragraphMarkers(
       inline.push(marker);
     } else if ((opinion || grounds(i)) && /^\s*\.(?:\s|$)/.test(rest)) {
       dotted.push(marker);
-      if (rest.trim() === '.' && !standalone.has(number)) standalone.set(number, i);
+      if (opinion && rest.trim() === '.' && !standalone.has(number)) standalone.set(number, i);
     } else if (opinion && /^\)\s/.test(rest)) {
       brackets.push(marker);
     }
   }
 
-  // Prefer standalone "N." to the contents (#112), unless these markers
-  // belong to a short list after the actual opinion (62002CC0385) or are
-  // isolated quotations in an opinion with "N. Text" paragraphs (62002CC0414).
-  const isBody = standalone.size * 2 > new Set(dotted.map(({ number }) => number)).size;
-  const preferred = isBody
-    ? dotted.filter(({ number, line }) => (standalone.get(number) ?? line) === line)
-    : [];
   const prefix = latestSequence(inline);
   const start = prefix.length > 1 ? inline.indexOf(prefix[0]) : 0;
   const longest = (layouts: ParagraphMarker[][]): ParagraphMarker[] =>
     layouts.reduce((a, b) => (a.length >= b.length ? a : b));
-  const dottedBody = longest([latestSequence(preferred), latestSequence(dotted)]);
-  const other = longest([
+  let best = longest([
     paragraphSequence(bare, false),
     paragraphSequence(inline.slice(start), true),
     paragraphSequence(brackets, true),
   ]);
-  // A judgment uses dotted paragraphs only if it has no others (62004TJ0276).
-  const best = opinion
-    ? longest([dottedBody, other])
-    : other.length || dottedBody.length < MIN_DOTTED_PARAGRAPHS
-      ? other
-      : dottedBody;
+  if (opinion) {
+    // Prefer standalone "N." to the contents (#112), unless these markers
+    // belong to a short list after the actual opinion (62002CC0385) or are
+    // isolated quotations in an opinion with "N. Text" paragraphs (62002CC0414).
+    const isBody = standalone.size * 2 > new Set(dotted.map(({ number }) => number)).size;
+    const preferred = isBody
+      ? dotted.filter(({ number, line }) => (standalone.get(number) ?? line) === line)
+      : [];
+    best = longest([latestSequence(preferred), latestSequence(dotted), best]);
+  } else if (dotted.length >= MIN_DOTTED_PARAGRAPHS) {
+    const quoted = quotedLines(lines, grounds);
+    // Undotted numbers may themselves be a quotation (62006CJ0373).
+    if (best.every(({ line }) => quoted.has(line))) {
+      // Headnotes and orders were already excluded by the grounds anchors.
+      // Keep the first occurrence so later lists cannot replace real paragraphs.
+      const body: ParagraphMarker[] = [];
+      for (const marker of dotted) {
+        if (marker.number === body.length + 1 && !quoted.has(marker.line)) body.push(marker);
+      }
+      if (body.length >= MIN_DOTTED_PARAGRAPHS) best = body;
+    }
+  }
   return new Map(best.map((marker) => [marker.line, marker]));
 }
 

@@ -452,8 +452,10 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   numbered summaries or tables. Extracts can skip paragraph numbers. Keep
   offsets aligned with the cached plain text. Prefer body anchors when available.
   Use the displayed number because legacy anchors can count rows in extracts.
-  For dotted judgment paragraphs require a sequence in the grounds. A quote
-  between paragraphs or a reference in a correlation table is not a heading.
+  For dotted judgment paragraphs (#141), use the first consecutive sequence
+  from 1 in the grounds. Skip complete block quotations even when they contain
+  the next expected number. Keep headnotes and orders out via the MO and DI
+  anchors. Ignore references in correlation tables.
 - **Plain text** renders numeric powers such as the AI Act's `10^25` before
   stripping inline markup. In older opinions such as `62004CC0346` and
   `62008CC0203`, omit the duplicate superscript only when the adjacent
