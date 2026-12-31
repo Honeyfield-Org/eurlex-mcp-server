@@ -52,7 +52,7 @@ function isMonth(word: string): boolean {
 // Capture the month in day-first dates and in Hungarian and Latvian year-first dates.
 const NOTE_DATES = [
   /\b\d{1,2}(?:er|ης|[°º])?\.?\s+(?:(?:de|päivänä|ta['’])\s+)?(\p{L}+)\.?\s+(?:de\s+)?(?:19|20)\d{2}(?:\s+година)?$/iu,
-  /\b(?:19|20)\d{2}\.\s+(\p{L}+)\s+\d{1,2}\.$/iu,
+  /\b(?:19|20)\d{2}\.\s+(\p{L}+)\s+(?:\d{1,2}\.|1[-‐‑]je)$/iu,
   /\b(?:19|20)\d{2}\.\s+gada\s+\d{1,2}\.\s+(\p{L}+)$/iu,
 ];
 
@@ -437,11 +437,34 @@ function paragraphSequence(markers: ParagraphMarker[], inline: boolean): Paragra
 /** Shorter dotted lists in the grounds are submissions or quotations (61964CJ0021). */
 const MIN_DOTTED_PARAGRAPHS = 10;
 
+// 62007CJ0303 uses a left single quote at both ends of a passage.
+// Dutch and Polish close „ with ”, German with “.
+const QUOTE_ENDINGS: Record<string, string> = {
+  '‘': '’‘',
+  '«': '»',
+  '“': '”',
+  '„': '“”',
+  '»': '«',
+  '”': '”',
+  '"': '"',
+};
+
+// A closing mark can precede footnotes or several source references.
+const QUOTE_END =
+  /([’‘»”“«"])(?:\s*(?:\[[^[\]]*\]|\((?:[^()]|\([^()]*\))*\)))*(?:, emphasis added)?[.,;:!?]?$/;
+
+// A definition such as „Protocol” can end before the sentence does.
+// A nested term or a possessive apostrophe does not close the passage.
+function closesInline(text: string, open: string): boolean {
+  const close = Math.max(...[...QUOTE_ENDINGS[open]].map((c) => text.lastIndexOf(c)));
+  if (close < 0 || !/[\s\p{P}]/u.test(text[close + 1] ?? '')) return false;
+  if (text.slice(0, close).includes(open)) return false;
+  return !/^[sS]’\s+\p{Ll}/u.test(text.slice(close - 1));
+}
+
 // A quoted provision can contain the next expected number (62008CJ0075).
 // Track the outer quotation across nested passages (62007CJ0203).
 function quotedLines(lines: string[], grounds: (line: number) => boolean): Set<number> {
-  // 62007CJ0303 uses a left single quote at both ends of a passage.
-  const endings: Record<string, string> = { '‘': '’‘', '«': '»', '“': '”', '„': '“' };
   const quoted = new Set<number>();
   let start = -1;
   let open = '';
@@ -449,32 +472,26 @@ function quotedLines(lines: string[], grounds: (line: number) => boolean): Set<n
     if (!grounds(i)) continue;
     let text = line.trim();
     if (!open) {
-      // The court can introduce a quotation on its own numbered line.
-      const intro = /(?:^|:\s+)([‘«“„])(?=.)/.exec(text);
+      // Prefer a numbered passage over a short quoted term in its introduction.
+      const intro =
+        /(?:^|\s)([‘«“„»”"])(?=\s*\d{1,4}\.\s)/.exec(text) ??
+        /(?:^|:\s+)([‘«“„»”"])(?=.)/.exec(text);
       if (!intro) continue;
       text = text.slice(intro.index + intro[0].length);
-      if (intro.index > 0) {
-        // A short inline quote may end before the sentence does. An
-        // apostrophe inside a word such as "member’s" does not end it.
-        const close = text.lastIndexOf(endings[intro[1]][0]);
-        if (close >= 0 && /[\s\p{P}]/u.test(text[close + 1] ?? '')) continue;
-      }
+      if (intro.index > 0 && closesInline(text, intro[1])) continue;
       start = i;
       open = intro[1];
     }
-    // Attributions include [emphasis added] and references such as (OJ … (p. 40)).
-    const tail = text
-      .replace(/[.,;:!?]$/, '')
-      .replace(/ (?:\[[^[\]]*\]|\((?:[^()]|\([^()]*\))*\))$/, '');
-    const last = tail.at(-1);
-    if (!last || !endings[open].includes(last)) continue;
-    // A possessive such as "Members’ rights" can wrap after the apostrophe.
-    if (/s’$/i.test(text) && /^\s*\p{Ll}/u.test(lines[i + 1] ?? '')) continue;
+    const end = QUOTE_END.exec(text);
+    if (!end || !QUOTE_ENDINGS[open].includes(end[1])) continue;
     // An inline pair within a quotation closes only itself (62006CJ0341 DEU).
-    const before = tail.slice(0, -1);
-    if (before.lastIndexOf(open) > before.lastIndexOf(last)) continue;
+    const before = text.slice(0, end.index);
+    if (before.lastIndexOf(open) > before.lastIndexOf(end[1])) continue;
     for (let j = start + 1; j <= i; j++) quoted.add(j);
-    open = '';
+    // "Members’ rights" may wrap after the apostrophe. Keep the lines
+    // already confirmed even if this turns out to be the closing mark.
+    if (/s’$/i.test(text) && /^\s*\p{Ll}/u.test(lines[i + 1] ?? '')) start = i;
+    else open = '';
   }
   return quoted;
 }

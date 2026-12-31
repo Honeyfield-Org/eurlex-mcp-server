@@ -456,8 +456,11 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   A subheading can repeat 1 before the first paragraph. Prefer numbers outside
   block quotations. A missing closing mark can hide real paragraphs, so accept
   numbers inside a quotation only to fill a gap between consecutive parts of
-  the outline. A quotation can start after a colon or end before a bracketed
-  source. For split digits such as `10 2.` in `62006TJ0310` ENG, check both
+  the outline. A numbered quotation can start mid-sentence and end before
+  several source references. Check both inline and block quotes. Dutch and
+  Polish use `„…”`, German uses `„…“`. In `62004TJ0016` NLD and DAN, paragraph
+  168 quotes 34 undotted paragraphs from another judgment.
+  For split digits such as `10 2.` in `62006TJ0310` ENG, check both
   neighbouring numbers and keep the offset in the unchanged text.
   Check the actual text at each affected offset, since a quoted
   number can leave the count unchanged. Ignore references in correlation tables.
@@ -466,7 +469,8 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   `62008CC0203`, omit the duplicate superscript only when the adjacent
   footnote link repeats its number after a date. Match dates on a decoded
   copy of the preceding text so `M&auml;rz` and `&nbsp;` work without
-  decoding the output twice. Check the month name against EU locales and
+  decoding the output twice. The Hungarian first day can end in `1‑je`
+  (`62005CC0222`). Check the month name against EU locales and
   their inflected forms so a power in `10 times 2000^2(2)` keeps its exponent.
   The outline and fetched pages use this same text.
 - **General Court extracts** (`TJ` and `TO`) use `_EXT` in fetch and structure.

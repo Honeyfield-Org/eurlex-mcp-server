@@ -140,6 +140,8 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
     ['62008CC0203', 'ITA', '17 dicembre 2009 (1)'],
     ['62005CC0222', 'ITA', '1° marzo 2007 (1)'],
     ['62005CC0363', 'MLT', '1 ta’ Marzu 2007(1)'],
+    ['62005CC0222', 'HUN', '2007. március 1‑je(1)'],
+    ['62005CC0363', 'HUN', '2007. március 1‑je(1)'],
     ['62005CC0305', 'BUL', '14 декември 2006 година(1)'],
   ] as const)('%s in %s keeps one note after an entity-encoded date', async (id, language, date) => {
     const plain = await sharedCellarClient.fetchDocument(id, language, 'plain')
@@ -239,13 +241,32 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
     expect(plain.slice(outline[167].offset)).toMatch(/^168\. Under Article 87/)
   }, 60_000)
 
-  it('62006CJ0341 in DEU lists its own paragraphs only despite a nested quote and citation', async () => {
-    const input = { celex_id: '62006CJ0341', language: 'DEU' }
-    const result = await handleEurlexStructure(input)
-    const plain = await sharedCellarClient.fetchDocument(input.celex_id, input.language, 'plain')
+  it.each([
+    ['62006CJ0341', 'DEU', 166, [[4, 'In den Randnrn. 19 bis 23']]],
+    ['62004TJ0355', 'NLD', 160, [
+      [4, 'Artikel 4 van verordening'], [5, 'In artikel 7 van verordening'],
+      [6, 'Artikel 8 van verordening'], [7, 'Krachtens verordening'],
+    ]],
+    ['62006TJ0409', 'POL', 184, [[2, 'Zgodnie z art. 2 ust. 1'], [6, 'Artykuł 2 ust. 8']]],
+    // Paragraph 168 quotes 34 undotted paragraphs from a different judgment.
+    ['62004TJ0016', 'NLD', 208, [[25, 'Artikel 13, lid 1'], [169, 'Daar de rechtsoverwegingen']]],
+    ['62004TJ0016', 'DAN', 208, [[25, 'Det anfægtede direktivs'], [169, 'Da de ovenfor nævnte']]],
+    // A subheading repeats number 2 after the quotation.
+    ['62006TJ0042', 'NLD', 125, [[2, 'Artikel 10 van het Protocol']]],
+    ['62006TJ0042', 'POL', 125, [[2, 'Artykuł 10 protokołu']]],
+  ] as const)('%s in %s skips quoted paragraphs and subheadings (#141)', async (
+    celex_id, language, count, starts,
+  ) => {
+    const result = await handleEurlexStructure({ celex_id, language })
+    const plain = await sharedCellarClient.fetchDocument(celex_id, language, 'plain')
     const { outline, total_headings } = result.structuredContent!
-    expect(total_headings).toBe(166)
-    expect(plain.slice(outline[3].offset)).toMatch(/^4\. In den Randnrn\. 19 bis 23/)
+    expect(total_headings).toBe(count)
+    for (const [number, start] of starts) {
+      const { offset, label } = outline[number - 1]
+      expect(label).toBe(`Paragraph ${number}`)
+      const expected = `${number}. ${start}`
+      expect(plain.slice(offset, offset + expected.length)).toBe(expected)
+    }
   }, 60_000)
 
   it('lists no quoted articles or headnotes as headings of a judgment (A11, A12)', async () => {

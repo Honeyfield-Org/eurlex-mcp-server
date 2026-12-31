@@ -214,6 +214,9 @@ describe('stripHtml() — numeric powers (audit 2026-12-30, A01)', () => {
     ['17 de diciembre de 2009&nbsp;', '17 de diciembre de 2009 (1)'],
     ['17 p&auml;iv&auml;n&auml; joulukuuta 2009 ', '17 päivänä joulukuuta 2009 (1)'],
     ['2009. december 17.', '2009. december 17.(1)'],
+    // 62005CC0222 and 62005CC0363 HUN write the first day as "1‑je".
+    ['2007. m&aacute;rcius 1&#8209;je', '2007. március 1‑je(1)'],
+    ['2007. m&aacute;rcius 1&#8209;kg', '2007. március 1‑kg^1(1)'],
     ['2009.&nbsp;gada 17.&nbsp;decembr&#299;&nbsp;', '2009. gada 17. decembrī (1)'],
     ['9 &times; 2006', '9 × 2006^1(1)'],
     ['9&nbsp;x&nbsp;2006', '9 x 2006^1(1)'],

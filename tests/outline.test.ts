@@ -526,12 +526,26 @@ describe('parseOutline() — audit 2026-12-30', () => {
     ['62006CJ0373', '<p>‘105 First</p><p>…</p><p>108 Next</p><p>109 Also</p><p>110 Finally</p><p>134 Costs’</p>'],
     ['62007CJ0203', '<p>‘2. Background</p><p>3. Terms</p><p>“Each partner pays.”</p><p>4. Costs’</p>'],
     ['62006CJ0341 DEU', '<p>„Die Gründe:</p><p>Es gilt „der Marktpreis“ (Randnr. 62).</p><p>4. Kosten“.</p>'],
+    ['62004TJ0355 NLD', '<p>„2. De instellingen</p><p>4. Wanneer</p><p>5. Een lidstaat.”</p>'],
+    ['62006TJ0409 POL', '<p>„1. Cło</p><p>2. Produkt</p><p>4. Dla celów »produktu«”.</p>'],
+    ['62004TJ0016 NLD', '<p>„Verschillende behandeling</p><p>25 Schending</p><p>26 De kenmerken.”</p>'],
+    ['Danish guillemets', '<p>»3. Omfang</p><p>4. Adgang.«</p>'],
+    ['Swedish quotes', '<p>”3. Omfattning</p><p>4. Tillgång.”</p>'],
+    ['straight quotes', '<p>"3. Scope</p><p>4. Access."</p>'],
     ['trailing attribution', '<p>‘3. Scope</p><p>4. Access’ (emphasis added).</p>'],
+    ['unbracketed attribution', '<p>‘3. Scope</p><p>4. Access’, emphasis added.</p>'],
     ['square brackets', '<p>‘3. Scope</p><p>4. Access’ [emphasis added].</p>'],
     ['nested parentheses', '<p>‘3. Scope</p><p>4. Access’ (OJ L 1 (p. 40)).</p>'],
+    ['two attributions', '<p>‘3. Scope</p><p>4. Access’ (OJ L 1) [emphasis added].</p>'],
+    ['footnote', '<p>‘3. Scope</p><p>4. Access’(1).</p>'],
     ['inline introduction', '<p>Article 2 provides: ‘3. Scope</p><p>4. Access’.</p>'],
+    ['two introductions', '<p>Article 2, headed: ‘Scope’, provides: ‘3. Refuse.</p><p>4. Access.’</p>'],
+    ['without a colon', '<p>Article 2 states that ‘3. Scope</p><p>4. Access.’</p>'],
+    ['nested inline term', '<p>Article 2 provides: ‘3. The term ‘waste’ means refuse.</p><p>4. Access.’</p>'],
     ['inline possessive', '<p>Article 2 provides: ‘3. A member’s right to appeal.</p><p>4. Access’.</p>'],
+    ['plural possessive', '<p>Article 2 provides: ‘3. The States’ authorities decide.</p><p>4. Access.’</p>'],
     ['possessive apostrophe', '<p>‘3. The Members’</p><p>rights are protected.</p><p>4. Access’.</p>'],
+    ['lowercase continuation', '<p>‘3. Scope</p><p>4. Rights of States’</p><p>and that is so.</p>'],
   ])('A12 – keeps dotted judgment offsets across a numbered quotation (%s)', (_, quote) => {
     const grounds = list(12, 'Finding').replace('<p>4.', quote + '<p>4.')
     const { plain, entries } = outline(judgment(grounds), true)
@@ -558,6 +572,14 @@ describe('parseOutline() — audit 2026-12-30', () => {
     const { plain, entries } = outline(judgment(grounds), true)
     expect(entries).toHaveLength(12)
     expect(entries[11].offset).toBe(plain.indexOf('12. The French version'))
+  })
+
+  it('A12 – keeps paragraph 2 before a repeated subheading after an inline definition (62006TJ0042 NLD/POL)', () => {
+    const grounds = list(12, 'Finding')
+      .replace('1. Finding', '1. Artikel 9 (hierna: „Protocol”), bepaalt:</p><p>„Tegen de leden.”')
+      .replace('2. Finding', '2. Artikel 10 bepaalt:</p><p>„Tijdens de zitting</p><p>geldt dit.”</p><p>2. Reglement')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries[1]).toMatchObject({ label: 'Paragraph 2', offset: plain.indexOf('2. Artikel 10') })
   })
 
   it('A12 – keeps the source offset for a split number between 101 and 103 (62006TJ0310)', () => {
