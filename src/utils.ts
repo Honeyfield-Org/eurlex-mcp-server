@@ -49,10 +49,11 @@ function isMonth(word: string): boolean {
   return monthNames.has(word.toLowerCase());
 }
 
-// Capture the month in day-first dates and in Hungarian and Latvian year-first dates.
+// Capture the month in day-first dates and Hungarian, Lithuanian and Latvian year-first dates.
 const NOTE_DATES = [
-  /\b\d{1,2}(?:er|ης|[°º])?\.?\s+(?:(?:de|päivänä|ta['’])\s+)?(\p{L}+)\.?\s+(?:de\s+)?(?:19|20)\d{2}(?:\s+година)?$/iu,
-  /\b(?:19|20)\d{2}\.\s+(\p{L}+)\s+(?:\d{1,2}\.|1[-‐‑]je)$/iu,
+  /\b\d{1,2}(?:er|ης|[°º])?\.?\s+(?:(?:de|päivänä|ta['’])\s+)?(\p{L}+)\.?\s+(?:de\s+)?(?:19|20)\d{2}(?:\s+(?:година|r\.))?$/iu,
+  /\b(?:19|20)\d{2}\.\s+(\p{L}+)\s+(?:\d{1,2}\.|1[-‐‑]j(?:e|én))$/iu,
+  /\b(?:19|20)\d{2}\s+m\.\s+(\p{L}+)\s+\d{1,2}\s+d\.$/iu,
   /\b(?:19|20)\d{2}\.\s+gada\s+\d{1,2}\.\s+(\p{L}+)$/iu,
 ];
 
@@ -441,6 +442,9 @@ const MIN_DOTTED_PARAGRAPHS = 10;
 // Dutch and Polish close „ with ”, German with “.
 const QUOTE_ENDINGS: Record<string, string> = {
   '‘': '’‘',
+  '‚': '‘’',
+  '’': '’',
+  "'": "'",
   '«': '»',
   '“': '”',
   '„': '“”',
@@ -450,8 +454,9 @@ const QUOTE_ENDINGS: Record<string, string> = {
 };
 
 // A closing mark can precede footnotes or several source references.
+const EMPHASIS_NOTE = /[,–—]\s+(?:emphasis added|Hervorhebung nur hier)\.?$/i;
 const QUOTE_END =
-  /([’‘»”“«"])(?:\s*(?:\[[^[\]]*\]|\((?:[^()]|\([^()]*\))*\)))*(?:, emphasis added)?[.,;:!?]?$/;
+  /([’‘»”“«"'])(?:\s*(?:\[[^[\]]*\]|\((?:[^()]|\([^()]*\))*\)))*\s*[).,;:!?·…]{0,2}$/;
 
 // A definition such as „Protocol” can end before the sentence does.
 // A nested term or a possessive apostrophe does not close the passage.
@@ -470,23 +475,29 @@ function quotedLines(lines: string[], grounds: (line: number) => boolean): Set<n
   let open = '';
   for (const [i, line] of lines.entries()) {
     if (!grounds(i)) continue;
-    let text = line.trim();
+    // Paired apostrophes stand for a double quote. Only normalize the scan.
+    let text = line.trim().replaceAll("''", '"');
     if (!open) {
       // Prefer a numbered passage over a short quoted term in its introduction.
       const intro =
-        /(?:^|\s)([‘«“„»”"])(?=\s*\d{1,4}\.\s)/.exec(text) ??
-        /(?:^|:\s+)([‘«“„»”"])(?=.)/.exec(text);
+        /(?:^|\s)([‘‚’«“„»”"'])(?=\s*\d{1,4}\.\s)/.exec(text) ??
+        /(?:^|:\s+)([‘‚’«“„»”"'])(?=.)/.exec(text);
       if (!intro) continue;
       text = text.slice(intro.index + intro[0].length);
       if (intro.index > 0 && closesInline(text, intro[1])) continue;
       start = i;
       open = intro[1];
     }
-    const end = QUOTE_END.exec(text);
+    const end = QUOTE_END.exec(text.replace(EMPHASIS_NOTE, ''));
     if (!end || !QUOTE_ENDINGS[open].includes(end[1])) continue;
     // An inline pair within a quotation closes only itself (62006CJ0341 DEU).
     const before = text.slice(0, end.index);
-    if (before.lastIndexOf(open) > before.lastIndexOf(end[1])) continue;
+    if (QUOTE_ENDINGS[open] === open) {
+      // With identical delimiters an odd number of earlier marks leaves
+      // an inner quote open. Ignore apostrophes within words.
+      const marks = before.replace(/(?<=\p{L})['’](?=\p{L})/gu, '');
+      if (marks.split(open).length % 2 === 0) continue;
+    } else if (before.lastIndexOf(open) > before.lastIndexOf(end[1])) continue;
     for (let j = start + 1; j <= i; j++) quoted.add(j);
     // "Members’ rights" may wrap after the apostrophe. Keep the lines
     // already confirmed even if this turns out to be the closing mark.
