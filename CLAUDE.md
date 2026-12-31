@@ -456,7 +456,10 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   A subheading can repeat 1 before the first paragraph. Prefer numbers outside
   block quotations. A missing closing mark can hide real paragraphs, so accept
   numbers inside a quotation only to fill a gap between consecutive parts of
-  the outline. Check the actual text at each affected offset, since a quoted
+  the outline. A quotation can start after a colon or end before a bracketed
+  source. For split digits such as `10 2.` in `62006TJ0310` ENG, check both
+  neighbouring numbers and keep the offset in the unchanged text.
+  Check the actual text at each affected offset, since a quoted
   number can leave the count unchanged. Ignore references in correlation tables.
 - **Plain text** renders numeric powers such as the AI Act's `10^25` before
   stripping inline markup. In older opinions such as `62004CC0346` and

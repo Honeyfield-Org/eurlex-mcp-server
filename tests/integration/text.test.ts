@@ -224,6 +224,21 @@ describe('Cellar plain text and outline offsets (#112, #113)', () => {
     }
   }, 60_000)
 
+  it('62006TJ0310 in ENG keeps the split number and the rest of the judgment', async () => {
+    const input = { celex_id: '62006TJ0310', language: 'ENG' }
+    const result = await handleEurlexStructure(input)
+    const plain = await sharedCellarClient.fetchDocument(input.celex_id, input.language, 'plain')
+    const { outline, total_headings } = result.structuredContent!
+    expect(total_headings).toBe(168)
+    expect(outline.map((e) => e.label)).toEqual(
+      Array.from({ length: 168 }, (_, i) => `Paragraph ${i + 1}`),
+    )
+    expect(plain.slice(outline[100].offset)).toMatch(/^101\. Furthermore/)
+    expect(plain.slice(outline[101].offset)).toMatch(/^10 ?2\. In addition/)
+    expect(plain.slice(outline[102].offset)).toMatch(/^103\. Last, with regard/)
+    expect(plain.slice(outline[167].offset)).toMatch(/^168\. Under Article 87/)
+  }, 60_000)
+
   it('62006CJ0341 in DEU lists its own paragraphs only despite a nested quote and citation', async () => {
     const input = { celex_id: '62006CJ0341', language: 'DEU' }
     const result = await handleEurlexStructure(input)

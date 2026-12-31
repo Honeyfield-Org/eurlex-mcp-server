@@ -527,6 +527,11 @@ describe('parseOutline() — audit 2026-12-30', () => {
     ['62007CJ0203', '<p>‘2. Background</p><p>3. Terms</p><p>“Each partner pays.”</p><p>4. Costs’</p>'],
     ['62006CJ0341 DEU', '<p>„Die Gründe:</p><p>Es gilt „der Marktpreis“ (Randnr. 62).</p><p>4. Kosten“.</p>'],
     ['trailing attribution', '<p>‘3. Scope</p><p>4. Access’ (emphasis added).</p>'],
+    ['square brackets', '<p>‘3. Scope</p><p>4. Access’ [emphasis added].</p>'],
+    ['nested parentheses', '<p>‘3. Scope</p><p>4. Access’ (OJ L 1 (p. 40)).</p>'],
+    ['inline introduction', '<p>Article 2 provides: ‘3. Scope</p><p>4. Access’.</p>'],
+    ['inline possessive', '<p>Article 2 provides: ‘3. A member’s right to appeal.</p><p>4. Access’.</p>'],
+    ['possessive apostrophe', '<p>‘3. The Members’</p><p>rights are protected.</p><p>4. Access’.</p>'],
   ])('A12 – keeps dotted judgment offsets across a numbered quotation (%s)', (_, quote) => {
     const grounds = list(12, 'Finding').replace('<p>4.', quote + '<p>4.')
     const { plain, entries } = outline(judgment(grounds), true)
@@ -535,6 +540,38 @@ describe('parseOutline() — audit 2026-12-30', () => {
         `Paragraph ${i + 1}`, plain.indexOf(`${i + 1}. Finding`),
       ]),
     )
+  })
+
+  it('A12 – keeps the paragraph that introduces a quotation on the same line', () => {
+    const grounds = list(12, 'Finding')
+      .replace('3. Finding', '3. Article 2 provides: ‘3. Scope</p><p>4. Access’.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries).toHaveLength(12)
+    expect(entries[2].offset).toBe(plain.indexOf('3. Article 2 provides'))
+    expect(entries[3].offset).toBe(plain.indexOf('4. Finding'))
+  })
+
+  it('A12 – a complete inline quotation does not hide the next paragraph before a block quote', () => {
+    const grounds = list(12, 'Finding')
+      .replace('11. Finding', '11. The provision reads: ‘Access is free’ in the English version.')
+      .replace('12. Finding', '12. The French version reads:</p><p>‘L’accès est gratuit.’')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries).toHaveLength(12)
+    expect(entries[11].offset).toBe(plain.indexOf('12. The French version'))
+  })
+
+  it('A12 – keeps the source offset for a split number between 101 and 103 (62006TJ0310)', () => {
+    const raw = judgment(list(101, 'Finding') + '<p>10 2. In addition</p><p>103. Last</p>')
+    const plain = stripHtml(raw)
+    const { entries } = parseOutline(plain, 300, { raw, numberedParagraphs: true })
+    expect(entries).toHaveLength(103)
+    expect(entries[101]).toMatchObject({ label: 'Paragraph 102', offset: plain.indexOf('10 2. In addition') })
+    expect(entries[102].offset).toBe(plain.indexOf('103. Last'))
+  })
+
+  it('A12 – ignores a split number without a matching successor', () => {
+    const raw = judgment(list(101, 'Finding') + '<p>10 2. In addition</p><p>Costs</p>')
+    expect(outline(raw, true).entries).toHaveLength(101)
   })
 
   it('A12 – a quoted list alone cannot create a judgment outline', () => {

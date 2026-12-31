@@ -447,20 +447,33 @@ function quotedLines(lines: string[], grounds: (line: number) => boolean): Set<n
   let open = '';
   for (const [i, line] of lines.entries()) {
     if (!grounds(i)) continue;
-    const text = line.trim();
-    if (!open && endings[text[0]] && text.length > 1) {
+    let text = line.trim();
+    if (!open) {
+      // The court can introduce a quotation on its own numbered line.
+      const intro = /(?:^|:\s+)([‘«“„])(?=.)/.exec(text);
+      if (!intro) continue;
+      text = text.slice(intro.index + intro[0].length);
+      if (intro.index > 0) {
+        // A short inline quote may end before the sentence does. An
+        // apostrophe inside a word such as "member’s" does not end it.
+        const close = text.lastIndexOf(endings[intro[1]][0]);
+        if (close >= 0 && /[\s\p{P}]/u.test(text[close + 1] ?? '')) continue;
+      }
       start = i;
-      open = text[0];
+      open = intro[1];
     }
-    if (!open) continue;
-    // A parenthetical attribution can follow the closing mark.
-    const tail = text.replace(/[.,;:!?]$/, '').replace(/ \([^()]*\)$/, '');
+    // Attributions include [emphasis added] and references such as (OJ … (p. 40)).
+    const tail = text
+      .replace(/[.,;:!?]$/, '')
+      .replace(/ (?:\[[^[\]]*\]|\((?:[^()]|\([^()]*\))*\))$/, '');
     const last = tail.at(-1);
     if (!last || !endings[open].includes(last)) continue;
+    // A possessive such as "Members’ rights" can wrap after the apostrophe.
+    if (/s’$/i.test(text) && /^\s*\p{Ll}/u.test(lines[i + 1] ?? '')) continue;
     // An inline pair within a quotation closes only itself (62006CJ0341 DEU).
-    const before = tail.slice(i === start ? 1 : 0, -1);
+    const before = tail.slice(0, -1);
     if (before.lastIndexOf(open) > before.lastIndexOf(last)) continue;
-    for (let j = start; j <= i; j++) quoted.add(j);
+    for (let j = start + 1; j <= i; j++) quoted.add(j);
     open = '';
   }
   return quoted;
@@ -514,6 +527,17 @@ function paragraphMarkers(
     if (!rest.trim()) {
       if (!lines[i - 1]?.trim() && !lines[i + 1]?.trim()) bare.push(marker);
     } else if (/^\s*[\p{L}\p{N}\p{Pi}\p{Ps}'"§]/u.test(rest)) {
+      // 62006TJ0310 ENG prints "10 2." between 101 and 103. Keep the
+      // original offset and join digits only when both neighbours agree.
+      const split = !opinion && /^\s+(\d{1,3})\.(?:\s|$)/.exec(rest);
+      if (split && grounds(i)) {
+        const joined = Number(match[2] + split[1]);
+        const next = /^\s*(\d{1,4})\.(?:\s|$)/.exec(lines[i + 1] ?? '');
+        if (dotted.at(-1)?.number === joined - 1 && Number(next?.[1]) === joined + 1) {
+          dotted.push({ ...marker, number: joined });
+          continue;
+        }
+      }
       // A date like "29 December 2014 (*1)" can precede paragraph 30.
       if (number <= 31 && /^\s+\p{L}+\s+\d{4}(?:\s*\(.*\))?$/u.test(rest)) continue;
       // Legacy judgments include both "1 By order" and "1BY ORDER".
