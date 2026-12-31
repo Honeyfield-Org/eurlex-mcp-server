@@ -309,17 +309,9 @@ class HttpStatusError extends Error {
   }
 }
 
-/**
- * Error for a Cellar response that succeeded at the HTTP level (2xx) but carries
- * no usable body — an empty/whitespace-only document, which Cellar returns while
- * a rendition is still being generated. Retryable like an HTTP 202: returning it
- * as a successful empty document would give downstream callers no failure signal.
- */
-class EmptyBodyError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'EmptyBodyError';
-  }
+/** Cellar can return 2xx with an empty rendition or an incomplete SPARQL response. */
+class UnusableBodyError extends Error {
+  override name = 'UnusableBodyError';
 }
 
 /** True for DOMException/Error-like objects representing an aborted/timed-out request. */
@@ -335,14 +327,14 @@ function isTimeoutError(error: unknown): boolean {
 /**
  * Decides whether a failure from executeSparql/fetchCellarDocument should be retried:
  * network errors (TypeError from fetch), timeouts (AbortError/TimeoutError), HTTP 5xx,
- * HTTP 202 (rendition still generating), and an empty Cellar body (same cause).
+ * HTTP 202 (rendition still generating), empty renditions and invalid SPARQL JSON.
  * Never 4xx or other errors.
  */
 function isRetryableError(error: unknown): boolean {
   if (error instanceof HttpStatusError) {
     return error.status >= 500 || error.status === 202;
   }
-  if (error instanceof EmptyBodyError) {
+  if (error instanceof UnusableBodyError) {
     return true;
   }
   if (error instanceof TypeError) {
@@ -505,7 +497,12 @@ export class CellarClient {
         if (!response.ok) {
           throw new HttpStatusError(`SPARQL endpoint error: ${response.status}`, response.status);
         }
-        return (await response.json()) as T;
+        try {
+          return (await response.json()) as T;
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+          throw new UnusableBodyError('Cellar returned invalid SPARQL JSON.', { cause: error });
+        }
       });
     } catch (error) {
       if (isTimeoutError(error) && !currentSignal()?.aborted) {
@@ -567,24 +564,23 @@ export class CellarClient {
     // Date is OPTIONAL
     whereLines.push('    OPTIONAL { ?work cdm:work_date_document ?date . }');
 
-    // Keep single-word searches cheap. For phrases, narrow by one literal
-    // token before normalizing title whitespace (e.g. "No\u00A01215/2012").
-    // Prefer a number or a long word. The full phrase must still match.
+    // A long word like "Regulation" can match almost every title. Check
+    // several literal words before normalizing whitespace (e.g. "No\u00A01215/2012").
     if (!normalizedQuery.includes(' ')) {
       whereLines.push(`    FILTER(CONTAINS(LCASE(STR(?title)), LCASE("${escaped}")))`);
     } else {
-      const [token] = normalizedQuery
-        .trim()
-        .split(' ')
-        .sort((a, b) => Number(/\d/.test(b)) - Number(/\d/.test(a)) || b.length - a.length);
-      const prefilter = token
-        ? `CONTAINS(LCASE(STR(?title)), LCASE("${escapeSparqlString(token)}")) && `
-        : '';
+      // Prefer identifiers and long words anywhere in the phrase. Five or
+      // more prefilters caused 30s timeouts on Cellar for long REG titles.
+      const filters = [...new Set(escaped.split(' ').filter(Boolean))]
+        .sort((a, b) => Number(/\d/.test(b)) - Number(/\d/.test(a)) || b.length - a.length)
+        .slice(0, 3)
+        .map((word) => `CONTAINS(LCASE(STR(?title)), LCASE("${word}"))`);
       // Alternation (not a [...] class) for multi-byte UTF-8 spaces so
       // byte-oriented PCRE builds still match exact UTF-8 sequences.
       const wsPattern = '([ \\\\t\\\\r\\\\n]|\u00A0|\u202F|\u2007|\u2009)+';
       const title = `REPLACE(STR(?title), "${wsPattern}", " ")`;
-      whereLines.push(`    FILTER(${prefilter}CONTAINS(LCASE(${title}), LCASE("${escaped}")))`);
+      filters.push(`CONTAINS(LCASE(${title}), LCASE("${escaped}"))`);
+      whereLines.push(`    FILTER(${filters.join(' && ')})`);
     }
 
     // Date filters
@@ -657,7 +653,7 @@ export class CellarClient {
    * ONLY path that runs caller-authored SPARQL, so the read-only guard and LIMIT
    * policy (validateAndPrepareSparql in tools/sparql.ts) MUST run before it — this
    * method deliberately does no validation, it only reuses executeSparql's transport
-   * (POST, timeout, retry-on-5xx, JSON parse). Typed `unknown` because the shape
+   * (POST, timeout, retry, JSON parse). Typed `unknown` because the shape
    * depends on the query (SELECT bindings vs. ASK boolean); the tool narrows it.
    */
   async executeRawSparql(query: string): Promise<unknown> {
@@ -810,7 +806,7 @@ export class CellarClient {
       throw new Error('Expected a complete text rendition. Received a PDF document.');
     }
     if (!hasRenditionContent(body)) {
-      throw new EmptyBodyError(
+      throw new UnusableBodyError(
         'Cellar returned an empty document body. The rendition may still be generating — retry in a few seconds.',
       );
     }
@@ -892,7 +888,7 @@ export class CellarClient {
       // A 2xx with a blank body is Cellar mid-render (see fetchCellarDocument) — retryable,
       // and never cached as "no effect dates".
       if (body.trim() === '') {
-        throw new EmptyBodyError(
+        throw new UnusableBodyError(
           'Cellar returned an empty notice body. The notice may still be generating — retry in a few seconds.',
         );
       }

@@ -139,6 +139,12 @@ describe('stripHtml() — numeric powers (audit 2026-12-30, A01)', () => {
     [`<p>3 000 min${sup('–1')} and 5 m${sup('– 1')}</p>`, '3 000 min^–1 and 5 m^– 1'],
     ['<p>10<sup>-6</sup> 10<SUP>&minus;6</SUP> 10<sup>+3</sup></p>', '10^-6 10^−6 10^+3'],
     ['<p>10<sup> <i>25</i> </sup></p>', '10^25'],
+    ['<p>10<sup>2</sup>(<a href="#eq2">2</a>)</p>', '10^2(2)'],
+    ['<p>10<SUP>2</SUP>(<A HREF="#Footnote1" NAME="Footref1">1</A>)</p>', '10^2(1)'],
+    ['<p>10<SUP>2</SUP>(<A HREF="#Footnote2" NAME="Footref2">2</A>)</p>', '10^2(2)'],
+    ['1.2000<SUP>2</SUP>(<A HREF="#Footnote2">2</A>)', '1.2000^2(2)'],
+    ['1,2000<SUP>2</SUP>(<A HREF="#Footnote2">2</A>)', '1,2000^2(2)'],
+    ['x = 2000<SUP>2</SUP>(<A HREF="#Footnote2">2</A>)', 'x = 2000^2(2)'],
     ['<p><i>10</i><span class="superscript">25</span> <b>m</b><span class="super">3</span></p>', '10^25 m^3'],
     ['<p>&micro;m<sup>2</sup></p>', 'µm^2'],
     // Signed powers in the English text of 32008R0440.
@@ -177,6 +183,59 @@ describe('stripHtml() — numeric powers (audit 2026-12-30, A01)', () => {
   ])('leaves %s unchanged', (_name, raw, plain) => {
     expect(stripHtml(raw)).toBe(plain)
   })
+
+  it('renders the repeated footnote after a date once (62008CC0203 DEU)', () => {
+    const raw = '<P class="C36Centre">vom 17. Dezember 2009<SUP>1</SUP>' +
+      '(<A HREF="#Footnote1" NAME="Footref1">1</A>)\n      </P>'
+    expect(stripHtml(raw)).toMatch(/^vom 17\. Dezember 2009\s?\(1\)\s*$/)
+  })
+
+  it('renders the repeated footnote after a spaced date once (62005CC0250 ENG)', () => {
+    const raw = '<P class="C36Centre">delivered on 8 June 2006 <SUP>1</SUP>' +
+      '(<A HREF="#Footnote1" NAME="Footref1">1</A>)</P>'
+    expect(stripHtml(raw)).toBe('delivered on 8 June 2006 (1)')
+  })
+
+  it.each([
+    ['9. M&auml;rz 2006', '9. März 2006(1)'], // 62004CC0346 DEU
+    ['9&#951;&#962; Μαρτίου 2006&nbsp;', '9ης Μαρτίου 2006 (1)'], // 62004CC0346 ELL
+    ['1<SUP>er</SUP> mars 2007&nbsp;', '1er mars 2007 (1)'],
+    ['1&deg; marzo 2007&nbsp;', '1° marzo 2007 (1)'], // 62005CC0222 ITA
+    ['1&ordm; marzo 2007&nbsp;', '1º marzo 2007 (1)'], // 62005CC0363 ITA
+    ['17 ta&#8217; Di&#267;embru 2009&nbsp;', '17 ta’ Diċembru 2009 (1)'], // 62008CC0203 MLT
+    ['1 ta&#8217; Marzu 2007', '1 ta’ Marzu 2007(1)'], // 62005CC0363 MLT
+    ["1 ta' Marzu 2007", "1 ta' Marzu 2007(1)"],
+    ['14 декември 2006 година', '14 декември 2006 година(1)'], // 62005CC0305 BUL
+    ['8&nbsp;June&nbsp;2006', '8 June 2006(1)'],
+    ['8 June 2006&nbsp;', '8 June 2006 (1)'],
+    ['9.&#160;M&#xE4;rz 2006', '9. März 2006(1)'],
+    ['&amp;lt; 9. M&auml;rz 2006', '&lt; 9. März 2006(1)'],
+    // 62008CC0203 SPA, FIN, HUN and LAV
+    ['17 de diciembre de 2009&nbsp;', '17 de diciembre de 2009 (1)'],
+    ['17 p&auml;iv&auml;n&auml; joulukuuta 2009 ', '17 päivänä joulukuuta 2009 (1)'],
+    ['2009. december 17.', '2009. december 17.(1)'],
+    // 62005CC0222 and 62005CC0363 HUN write the first day as "1‑je".
+    ['2007. m&aacute;rcius 1&#8209;je', '2007. március 1‑je(1)'],
+    ['2007. március 1‑jén', '2007. március 1‑jén(1)'],
+    ['2007. m&aacute;rcius 1&#8209;kg', '2007. március 1‑kg^1(1)'],
+    ['2007 m. kovo 1 d.', '2007 m. kovo 1 d.(1)'],
+    ['1 marca 2007 r.', '1 marca 2007 r.(1)'],
+    ['2009.&nbsp;gada 17.&nbsp;decembr&#299;&nbsp;', '2009. gada 17. decembrī (1)'],
+    ['9 &times; 2006', '9 × 2006^1(1)'],
+    ['9&nbsp;x&nbsp;2006', '9 x 2006^1(1)'],
+    ['10 divided by 2000', '10 divided by 2000^1(1)'],
+  ])('distinguishes date notes from powers after decoding %s', (before, plain) => {
+    const note = '<SUP>1</SUP>(<A HREF="#Footnote1" NAME="Footref1">1</A>)'
+    expect(stripHtml(before + note)).toBe(plain)
+  })
+
+  it.each(['10 times 2000', '10 mal 2000', '5 Meter 2000', '12 values 2000'])(
+    'keeps the exponent before a matching footnote when %s is not a date',
+    (before) => {
+      const powerAndNote = '<SUP>2</SUP>(<A HREF="#Footnote2">2</A>)'
+      expect(stripHtml(before + powerAndNote)).toBe(`${before}^2(2)`)
+    },
+  )
 
   it('never makes the text longer than its markup (cache size estimate)', () => {
     const raw = '10<sup>2</sup>'

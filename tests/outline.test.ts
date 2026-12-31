@@ -521,6 +521,164 @@ describe('parseOutline() — audit 2026-12-30', () => {
     expect(entries[11].offset).toBe(plain.indexOf('12. Finding'))
   })
 
+  it.each([
+    ['62008CJ0075', '<p>‘1. Scope</p><p>2. Notice</p><p>3. Criteria</p><p>4. Access’</p>'],
+    ['62006CJ0373', '<p>‘105 First</p><p>…</p><p>108 Next</p><p>109 Also</p><p>110 Finally</p><p>134 Costs’</p>'],
+    ['62007CJ0203', '<p>‘2. Background</p><p>3. Terms</p><p>“Each partner pays.”</p><p>4. Costs’</p>'],
+    ['62006CJ0341 DEU', '<p>„Die Gründe:</p><p>Es gilt „der Marktpreis“ (Randnr. 62).</p><p>4. Kosten“.</p>'],
+    ['62004TJ0355 NLD', '<p>„2. De instellingen</p><p>4. Wanneer</p><p>5. Een lidstaat.”</p>'],
+    ['62006TJ0409 POL', '<p>„1. Cło</p><p>2. Produkt</p><p>4. Dla celów »produktu«”.</p>'],
+    ['62004TJ0016 NLD', '<p>„Verschillende behandeling</p><p>25 Schending</p><p>26 De kenmerken.”</p>'],
+    ['Dutch place name', "<p>'s-Gravenhage</p><p>„3. Omvang</p><p>4. Toegang.”</p>"],
+    ['Dutch genitive', '<p>’s Hofs rechtspraak</p><p>„3. Omvang</p><p>4. Toegang.”</p>'],
+    ['Dutch article after colon', "<p>na: 't Hof</p><p>„3. Omvang</p><p>4. Toegang.”</p>"],
+    ['Danish guillemets', '<p>»3. Omfang</p><p>4. Adgang.«</p>'],
+    ['Swedish quotes', '<p>”3. Omfattning</p><p>4. Tillgång.”</p>'],
+    ['straight quotes', '<p>"3. Scope</p><p>4. Access."</p>'],
+    ['nested Swedish quotes', '<p>”3. Termen ”avfall”</p><p>4. Tillgång.”</p>'],
+    ['nested straight quotes', '<p>"3. The term "waste"</p><p>4. Access."</p>'],
+    ['low and high single quotes', '<p>‚3. Umfang</p><p>4. Zugang.‘</p>'],
+    ['low and right single quotes', '<p>‚3. Bereik</p><p>4. Toegang.’</p>'],
+    ['right single quotes', '<p>’3. Scope</p><p>4. Access.’</p>'],
+    ['single apostrophes', "<p>'3. Scope</p><p>4. Access.'</p>"],
+    ['double apostrophes', "<p>''3. Scope</p><p>4. Access.''</p>"],
+    ['spaced punctuation', '<p>« 3. Champ</p><p>4. Accès »&nbsp;;</p>'],
+    ['spaced punctuation after a citation', '<p>« 3. Champ</p><p>4. Accès » (OJ L 1) ;</p>'],
+    ['middle dot', '<p>«3. Πεδίο</p><p>4. Πρόσβαση»·</p>'],
+    ['closing parenthesis', '<p>« 3. Champ</p><p>4. Accès »).</p>'],
+    ['ellipsis', '<p>‘3. Scope</p><p>4. Access’ …</p>'],
+    ['trailing attribution', '<p>‘3. Scope</p><p>4. Access’ (emphasis added).</p>'],
+    ['unbracketed attribution', '<p>‘3. Scope</p><p>4. Access’, emphasis added.</p>'],
+    ['dash before attribution', '<p>‘3. Scope</p><p>4. Access’ — emphasis added.</p>'],
+    ['semicolon after attribution', '<p>‘3. Scope</p><p>4. Access’, emphasis added;</p>'],
+    ['dash and attribution', '<p>‘3. Scope</p><p>4. Access’ — emphasis added!</p>'],
+    ['German attribution', '<p>„3. Umfang</p><p>4. Zugang“, Hervorhebung nur hier.</p>'],
+    ['square brackets', '<p>‘3. Scope</p><p>4. Access’ [emphasis added].</p>'],
+    ['nested parentheses', '<p>‘3. Scope</p><p>4. Access’ (OJ L 1 (p. 40)).</p>'],
+    ['two attributions', '<p>‘3. Scope</p><p>4. Access’ (OJ L 1) [emphasis added].</p>'],
+    ['footnote', '<p>‘3. Scope</p><p>4. Access’(1).</p>'],
+    ['inline introduction', '<p>Article 2 provides: ‘3. Scope</p><p>4. Access’.</p>'],
+    ['two introductions', '<p>Article 2, headed: ‘Scope’, provides: ‘3. Refuse.</p><p>4. Access.’</p>'],
+    ['without a colon', '<p>Article 2 states that ‘3. Scope</p><p>4. Access.’</p>'],
+    ['nested inline term', '<p>Article 2 provides: ‘3. The term ‘waste’ means refuse.</p><p>4. Access.’</p>'],
+    ['inline possessive', '<p>Article 2 provides: ‘3. A member’s right to appeal.</p><p>4. Access’.</p>'],
+    ['plural possessive', '<p>Article 2 provides: ‘3. The States’ authorities decide.</p><p>4. Access.’</p>'],
+    ['possessive apostrophe', '<p>‘3. The Members’</p><p>rights are protected.</p><p>4. Access’.</p>'],
+    ['parenthesized possessive', '<p>‘3. Rights (of Members’)</p><p>4. Access.’</p>'],
+    ['possessive before semicolon', '<p>‘3. Rights of Members’ ;</p><p>4. Access.’</p>'],
+    ['lowercase continuation', '<p>‘3. Scope</p><p>4. Rights of States’</p><p>and that is so.</p>'],
+  ])('A12 – keeps dotted judgment offsets across a numbered quotation (%s)', (_, quote) => {
+    const grounds = list(12, 'Finding').replace('<p>4.', quote + '<p>4.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries.map((e) => [e.label, e.offset])).toEqual(
+      Array.from({ length: 12 }, (_, i) => [
+        `Paragraph ${i + 1}`, plain.indexOf(`${i + 1}. Finding`),
+      ]),
+    )
+  })
+
+  it.each([')', ' ;'])('A12 – keeps paragraph 4 after a genuine closing quote before %s', (end) => {
+    const grounds = list(12, 'Finding')
+      .replace('<p>4.', `<p>‘3. Rights of Members’${end}</p><p>4.`)
+      .replace('<p>5.', '<p>‘Other terms</p><p>apply.’</p><p>4. Background</p><p>5.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries[3]).toMatchObject({ label: 'Paragraph 4', offset: plain.indexOf('4. Finding') })
+  })
+
+  it('A12 – keeps the paragraph that introduces a quotation on the same line', () => {
+    const grounds = list(12, 'Finding')
+      .replace('3. Finding', '3. Article 2 provides: ‘3. Scope</p><p>4. Access’.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries).toHaveLength(12)
+    expect(entries[2].offset).toBe(plain.indexOf('3. Article 2 provides'))
+    expect(entries[3].offset).toBe(plain.indexOf('4. Finding'))
+  })
+
+  it('A12 – a complete inline quotation does not hide the next paragraph before a block quote', () => {
+    const grounds = list(12, 'Finding')
+      .replace('11. Finding', '11. The provision reads: ‘Access is free’ in the English version.')
+      .replace('12. Finding', '12. The French version reads:</p><p>‘L’accès est gratuit.’')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries).toHaveLength(12)
+    expect(entries[11].offset).toBe(plain.indexOf('12. The French version'))
+  })
+
+  it('A12 – keeps paragraph 2 before a repeated subheading after an inline definition (62006TJ0042 NLD/POL)', () => {
+    const grounds = list(12, 'Finding')
+      .replace('1. Finding', '1. Artikel 9 (hierna: „Protocol”), bepaalt:</p><p>„Tegen de leden.”')
+      .replace('2. Finding', '2. Artikel 10 bepaalt:</p><p>„Tijdens de zitting</p><p>geldt dit.”</p><p>2. Reglement')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries[1]).toMatchObject({ label: 'Paragraph 2', offset: plain.indexOf('2. Artikel 10') })
+  })
+
+  it('A12 – keeps the source offset for a split number between 101 and 103 (62006TJ0310)', () => {
+    const raw = judgment(list(101, 'Finding') + '<p>10 2. In addition</p><p>103. Last</p>')
+    const plain = stripHtml(raw)
+    const { entries } = parseOutline(plain, 300, { raw, numberedParagraphs: true })
+    expect(entries).toHaveLength(103)
+    expect(entries[101]).toMatchObject({ label: 'Paragraph 102', offset: plain.indexOf('10 2. In addition') })
+    expect(entries[102].offset).toBe(plain.indexOf('103. Last'))
+  })
+
+  it('A12 – ignores a split number without a matching successor', () => {
+    const raw = judgment(list(101, 'Finding') + '<p>10 2. In addition</p><p>Costs</p>')
+    expect(outline(raw, true).entries).toHaveLength(101)
+  })
+
+  it('A12 – a quoted list alone cannot create a judgment outline', () => {
+    const quote = `<p>‘The following conditions apply:</p>${list(12, 'Condition')}<p>End of list.’</p>`
+    expect(outline(judgment(quote), true).labels).toEqual([])
+  })
+
+  it('A12 – a quoted list cannot extend the judgment with the next two numbers', () => {
+    const quote = '<p>‘The remaining conditions are:</p><p>13. Notice</p><p>14. Access.’</p>'
+    const { labels } = outline(judgment(list(12, 'Finding') + quote), true)
+    expect(labels).toEqual(Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1}`))
+  })
+
+  it('A12 – keeps paragraphs between an unclosed list and a later block quote (62006CJ0511)', () => {
+    const grounds = list(12, 'Finding')
+      .replace('<p>4.', '<p>‘Fines imposed:</p><p>(a) EUR 500</p><p>4.')
+      .replace('<p>6.', '<p>‘Terms:</p><p>6. Payment.’</p><p>6.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries.map((e) => e.offset)).toEqual(
+      Array.from({ length: 12 }, (_, i) => plain.indexOf(`${i + 1}. Finding`)),
+    )
+  })
+
+  it('A12 – keeps paragraphs after an unclosed quotation and a later inline quote (62007CJ0337)', () => {
+    const grounds = list(23, 'Finding')
+      .replace('<p>19.', '<p>‘(1) Does the rule apply?</p><p>The first question</p><p>19.')
+      .replace('22. Finding', '22. Finding about the ‘labour force’.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries.map((e) => e.offset)).toEqual(
+      Array.from({ length: 23 }, (_, i) => plain.indexOf(`${i + 1}. Finding`)),
+    )
+  })
+
+  it.each([
+    ['62006TJ0042', '<p>1.&nbsp;The Protocol on Privileges and Immunities</p>'],
+    ['62006TJ0170', '<p>1. Legal background</p><p>Regulation No 1/2003</p>'],
+  ])('A12 – skips a numbered subheading before paragraph 1 (%s)', (_, heading) => {
+    const grounds = heading + list(12, 'Finding').replace('<p>8.', '<p>1. The first plea</p><p>8.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries.map((e) => e.offset)).toEqual(
+      Array.from({ length: 12 }, (_, i) => plain.indexOf(`${i + 1}. Finding`)),
+    )
+  })
+
+  // 62007CJ0303 closes the first quotation with a left mark. 62007CJ0113 repeats 1 in a subheading.
+  it('A12 – keeps judgment paragraphs between two quotations with different closing marks', () => {
+    const grounds = list(12, 'Finding')
+      .replace('<p>7.', '<p>‘(i) companies in Luxembourg</p><p>(m) companies in Finland‘.</p><p>7.')
+      .replace('<p>9.', '<p>‘The following are liable:</p><p>(2) a non-resident’.</p><p>9.')
+      .replace('<p>12.', '<p>1. The first plea</p><p>12.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries.map((e) => e.offset)).toEqual(
+      Array.from({ length: 12 }, (_, i) => plain.indexOf(`${i + 1}. Finding`)),
+    )
+  })
+
   it('A12 – does not use headnotes, orders or a short list of submissions (61964CJ0006, 61964CJ0021)', () => {
     expect(outline(judgment('<p>THE COURT FINDS</p>'), true).labels).toEqual([])
     expect(outline(judgment(list(5, 'Submission', ' .')), true).labels).toEqual([])

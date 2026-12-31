@@ -154,8 +154,9 @@ Follow the schema → tool → client → registration chain:
 ### CellarClient internals
 
 - **Retry** (`withRetry`): retries on network errors (`TypeError`), timeouts
-  (`AbortError`/`TimeoutError`), HTTP 5xx, HTTP 202, and empty Cellar bodies
-  (`EmptyBodyError`) — **never** 4xx. Backoff delays `[500, 1500]ms`
+  (`AbortError`/`TimeoutError`), HTTP 5xx, HTTP 202, empty renditions and
+  invalid SPARQL JSON (`UnusableBodyError`). HTTP 4xx fails immediately.
+  Backoff delays are `[500, 1500]ms`
   (`RETRY_DELAYS_MS`, with `MAX_RETRIES` derived from its length).
   Each in-flight cache load has one retry budget. A reader joining during
   backoff shares only the remaining attempts. After a failed load, the next
@@ -349,7 +350,10 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   transposition, and case law. Always match exact CELEX/ECLI/ELI anchors
   directly as `"…"^^xsd:string` / `"…"^^xsd:anyURI` (or typed `VALUES`).
 - **Title search is substring, not tokenized full-text** — for "documents about
-  X" where X may not be in the title, use `eurlex_by_eurovoc`.
+  X" where X may not be in the title, use `eurlex_by_eurovoc`. For phrases,
+  check up to three distinct words before normalizing whitespace. Prefer
+  identifiers and longer words. Five or more prefilters caused timeouts on
+  long regulation titles. Always match the entire normalized phrase in order.
 - **CELEX sectors this server touches**: `3` = secondary legislation,
   `5` = preparatory documents, `6` = case law, `7` = national transposition (NIM), `1` = treaties, `E` = EFTA documents. `eurlex_consolidated`
   requires a sector-3 CELEX; `eurlex_case_law` a sector-6; NIMs carry sector-7.
@@ -448,10 +452,27 @@ Probed against the live endpoint (see dated notes in `cellarClient.ts` /
   numbered summaries or tables. Extracts can skip paragraph numbers. Keep
   offsets aligned with the cached plain text. Prefer body anchors when available.
   Use the displayed number because legacy anchors can count rows in extracts.
-  For dotted judgment paragraphs require a sequence in the grounds. A quote
-  between paragraphs or a reference in a correlation table is not a heading.
+  For dotted judgment paragraphs (#141), stay within the grounds (MO to DI).
+  A subheading can repeat 1 before the first paragraph. Prefer numbers outside
+  block quotations. A missing closing mark can hide real paragraphs, so accept
+  numbers inside a quotation only to fill a gap between consecutive parts of
+  the outline. A numbered quotation can start mid-sentence and end before
+  several source references. Check both inline and block quotes. Dutch and
+  Polish use `„…”`, German uses `„…“`. In `62004TJ0016` NLD and DAN, paragraph
+  168 quotes 34 undotted paragraphs from another judgment.
+  For split digits such as `10 2.` in `62006TJ0310` ENG, check both
+  neighbouring numbers and keep the offset in the unchanged text.
+  Check the actual text at each affected offset, since a quoted
+  number can leave the count unchanged. Ignore references in correlation tables.
 - **Plain text** renders numeric powers such as the AI Act's `10^25` before
-  stripping inline markup. The outline and fetched pages use this same text.
+  stripping inline markup. In older opinions such as `62004CC0346` and
+  `62008CC0203`, omit the duplicate superscript only when the adjacent
+  footnote link repeats its number after a date. Match dates on a decoded
+  copy of the preceding text so `M&auml;rz` and `&nbsp;` work without
+  decoding the output twice. The Hungarian first day can end in `1‑je`
+  (`62005CC0222`). Check the month name against EU locales and
+  their inflected forms so a power in `10 times 2000^2(2)` keeps its exponent.
+  The outline and fetched pages use this same text.
 - **General Court extracts** (`TJ` and `TO`) use `_EXT` in fetch and structure.
   Try that suffix only after a 404. Reuse the resolved CELEX for subsequent
   pages. Some original IDs also serve extracts with ECR markers or

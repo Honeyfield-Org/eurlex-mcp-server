@@ -1,6 +1,8 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { decodeHTMLStrict } from 'entities';
 
+import { EU_LANGUAGES } from './languages.js';
+
 // A single line of legacy HTML can hold a whole directive (#112). Keep block
 // boundaries without splitting inline markup inside a name or an article label.
 const BLOCK_TAG = /^<\/?(?:p|div|hr|h[1-6]|li|dt|dd|tr|th|td|table|section|article)(?=[\s/>])/i;
@@ -13,6 +15,61 @@ const TAG_STRIPPERS: RegExp[] = [
   /<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/gi,
   /<style\b[^>]*>[\s\S]*?<\/style\b[^>]*>/gi,
 ];
+
+// Older opinions repeat the note after a date, as in 62008CC0203:
+// 17. Dezember 2009<SUP>1</SUP>(<A HREF="#Footnote1" ...>1</A>).
+const REPEATED_NOTE =
+  /(<sup\b[^>]*>)\s*(\d+)\s*(?=<\/sup>\s*\(\s*<a\b[^>]*\shref=["']#Footnote\2["'][^>]*>\s*\2\s*<\/a>\s*\))/gi;
+
+// "10 times 2000" has the shape of a date but may end in a real power.
+// Build the month vocabulary only when a repeated note follows a candidate date.
+let monthNames: Set<string> | undefined;
+function isMonth(word: string): boolean {
+  if (!monthNames) {
+    // Older Estonian and Latvian opinions use inflections absent from Intl dates.
+    monthNames = new Set(
+      `jaanuaril veebruaril märtsil aprillil mail juunil juulil augustil
+       septembril oktoobril novembril detsembril
+       janvārī februārī martā aprīlī maijā jūnijā jūlijā augustā
+       septembrī oktobrī novembrī decembrī`.split(/\s+/),
+    );
+    for (const { iso } of EU_LANGUAGES) {
+      // Include the day so inflected month names such as Finnish "joulukuuta" match.
+      const format = new Intl.DateTimeFormat(iso, {
+        day: 'numeric',
+        month: 'long',
+        timeZone: 'UTC',
+      });
+      for (let i = 0; i < 12; i++) {
+        const month = format.formatToParts(Date.UTC(2000, i, 1)).find((p) => p.type === 'month');
+        if (month) monthNames.add(month.value.toLowerCase());
+      }
+    }
+  }
+  return monthNames.has(word.toLowerCase());
+}
+
+// Capture the month in day-first dates and Hungarian, Lithuanian and Latvian year-first dates.
+const NOTE_DATES = [
+  /\b\d{1,2}(?:er|ης|[°º])?\.?\s+(?:(?:de|päivänä|ta['’])\s+)?(\p{L}+)\.?\s+(?:de\s+)?(?:19|20)\d{2}(?:\s+(?:година|r\.))?$/iu,
+  /\b(?:19|20)\d{2}\.\s+(\p{L}+)\s+(?:\d{1,2}\.|1[-‐‑]j(?:e|én))$/iu,
+  /\b(?:19|20)\d{2}\s+m\.\s+(\p{L}+)\s+\d{1,2}\s+d\.$/iu,
+  /\b(?:19|20)\d{2}\.\s+gada\s+\d{1,2}\.\s+(\p{L}+)$/iu,
+];
+
+function deduplicateDateNotes(html: string): string {
+  return html.replace(REPEATED_NOTE, (match, tag: string, _number: string, at: number) => {
+    // Decode only the context for matching (M&auml;rz, &nbsp;). Keep the
+    // source encoded until stripHtml decodes the final text once.
+    const context = stripMarkup(html.slice(Math.max(0, at - 300), at));
+    const before = decodeHTMLStrict(context.slice(context.lastIndexOf('\r') + 1)).trimEnd();
+    for (const pattern of NOTE_DATES) {
+      const month = pattern.exec(before)?.[1];
+      if (month && isMonth(month)) return tag;
+    }
+    return match;
+  });
+}
 
 // A superscript that holds nothing but a (signed) number. The callback in
 // markPowers decides whether the tag is a superscript and whether it is a power.
@@ -71,7 +128,7 @@ function stripMarkup(text: string): string {
 
 function stripTags(html: string): string {
   // Reserve CR for block boundaries so source newlines remain distinguishable.
-  const source = markPowers(html.replace(/\r\n?/g, '\n'));
+  const source = markPowers(deduplicateDateNotes(html.replace(/\r\n?/g, '\n')));
   let text = stripMarkup(source);
   // Fold source wraps only between text on both sides, after inline tags
   // are gone. Keep unmarked plain text and the blank lines around judgment
@@ -381,6 +438,106 @@ function paragraphSequence(markers: ParagraphMarker[], inline: boolean): Paragra
 /** Shorter dotted lists in the grounds are submissions or quotations (61964CJ0021). */
 const MIN_DOTTED_PARAGRAPHS = 10;
 
+// 62007CJ0303 uses a left single quote at both ends of a passage.
+// Dutch and Polish close „ with ”, German with “.
+const QUOTE_ENDINGS: Record<string, string> = {
+  '‘': '’‘',
+  '‚': '‘’',
+  '’': '’',
+  "'": "'",
+  '«': '»',
+  '“': '”',
+  '„': '“”',
+  '»': '«',
+  '”': '”',
+  '"': '"',
+};
+
+// A closing mark can precede footnotes or several source references.
+const EMPHASIS_NOTE = /[,–—]\s+(?:emphasis added|Hervorhebung nur hier)[.,;:!?]?$/i;
+const QUOTE_END =
+  /([’‘»”“«"'])(?:\s*(?:\[[^[\]]*\]|\((?:[^()]|\([^()]*\))*\)))*\s*[).,;:!?·…]{0,2}$/;
+
+// A definition such as „Protocol” can end before the sentence does.
+// A nested term or a possessive apostrophe does not close the passage.
+function closesInline(text: string, open: string): boolean {
+  const close = Math.max(...[...QUOTE_ENDINGS[open]].map((c) => text.lastIndexOf(c)));
+  if (close < 0 || !/[\s\p{P}]/u.test(text[close + 1] ?? '')) return false;
+  if (text.slice(0, close).includes(open)) return false;
+  return !/^[sS]’\s+\p{Ll}/u.test(text.slice(close - 1));
+}
+
+// A quoted provision can contain the next expected number (62008CJ0075).
+// Track the outer quotation across nested passages (62007CJ0203).
+function quotedLines(lines: string[], grounds: (line: number) => boolean): Set<number> {
+  const quoted = new Set<number>();
+  let start = -1;
+  let open = '';
+  for (const [i, line] of lines.entries()) {
+    if (!grounds(i)) continue;
+    // Paired apostrophes stand for a double quote. Only normalize the scan.
+    let text = line.trim().replaceAll("''", '"');
+    if (!open) {
+      // Prefer a numbered passage over a short quoted term in its introduction.
+      const intro =
+        /(?:^|\s)([‘‚’«“„»”"'])(?=\s*\d{1,4}\.\s)/.exec(text) ??
+        // Dutch 's-Gravenhage and 't Hof do not open quotations.
+        /(?:^|:\s+)(?!['’][st](?!\p{L}))([‘‚’«“„»”"'])(?=.)/u.exec(text);
+      if (!intro) continue;
+      text = text.slice(intro.index + intro[0].length);
+      if (intro.index > 0 && closesInline(text, intro[1])) continue;
+      start = i;
+      open = intro[1];
+    }
+    const end = QUOTE_END.exec(text.replace(EMPHASIS_NOTE, ''));
+    if (!end || !QUOTE_ENDINGS[open].includes(end[1])) continue;
+    // An inline pair within a quotation closes only itself (62006CJ0341 DEU).
+    const before = text.slice(0, end.index);
+    if (QUOTE_ENDINGS[open] === open) {
+      // With identical delimiters an odd number of earlier marks leaves
+      // an inner quote open. Ignore apostrophes within words.
+      const marks = before.replace(/(?<=\p{L})['’](?=\p{L})/gu, '');
+      if (marks.split(open).length % 2 === 0) continue;
+    } else if (before.lastIndexOf(open) > before.lastIndexOf(end[1])) continue;
+    for (let j = start + 1; j <= i; j++) quoted.add(j);
+    const next = lines[i + 1] ?? '';
+    // "Members’ rights" may wrap after the apostrophe. Before punctuation,
+    // require a numbered continuation with its own closing mark.
+    const wrapped = /s’$/i.test(text) && /^\s*\p{Ll}/u.test(next);
+    const continued =
+      open === '‘' &&
+      /s’(?:\)|\s+[.,;:!?])$/i.test(text) &&
+      /^\s*\d{1,4}\.\s[^‘]*’[.,;:!?]?$/.test(next);
+    if (wrapped || continued) start = i;
+    else open = '';
+  }
+  return quoted;
+}
+
+function dottedJudgment(markers: ParagraphMarker[], quoted: Set<number>): ParagraphMarker[] {
+  const outside = new Set<number>();
+  for (const { line, number } of markers) {
+    if (!quoted.has(line)) outside.add(number);
+  }
+
+  const body: ParagraphMarker[] = [];
+  let confirmed = 0;
+  for (const marker of markers) {
+    const { number, line } = marker;
+    const inQuote = quoted.has(line);
+    // A numbered subheading can precede paragraph 1 (62006TJ0170).
+    if (number === 1 && body.length === 1 && !inQuote) body[0] = marker;
+    if (number !== body.length + 1) continue;
+    // An unclosed quote can run into a later inline quote (62007CJ0337).
+    // Bridge a gap only when the number has no unquoted counterpart.
+    // A quoted list alone must never start or extend the outline.
+    if (inQuote && (!body.length || outside.has(number))) continue;
+    body.push(marker);
+    if (!inQuote) confirmed = body.length;
+  }
+  return body.slice(0, confirmed);
+}
+
 /**
  * Competing layouts must stay separate: a summary or list can also start at 1.
  * `grounds` tells whether a line belongs to the grounds of a judgment.
@@ -405,41 +562,55 @@ function paragraphMarkers(
     if (!rest.trim()) {
       if (!lines[i - 1]?.trim() && !lines[i + 1]?.trim()) bare.push(marker);
     } else if (/^\s*[\p{L}\p{N}\p{Pi}\p{Ps}'"§]/u.test(rest)) {
+      // 62006TJ0310 ENG prints "10 2." between 101 and 103. Keep the
+      // original offset and join digits only when both neighbours agree.
+      const split = !opinion && /^\s+(\d{1,3})\.(?:\s|$)/.exec(rest);
+      if (split && grounds(i)) {
+        const joined = Number(match[2] + split[1]);
+        const next = /^\s*(\d{1,4})\.(?:\s|$)/.exec(lines[i + 1] ?? '');
+        if (dotted.at(-1)?.number === joined - 1 && Number(next?.[1]) === joined + 1) {
+          dotted.push({ ...marker, number: joined });
+          continue;
+        }
+      }
       // A date like "29 December 2014 (*1)" can precede paragraph 30.
       if (number <= 31 && /^\s+\p{L}+\s+\d{4}(?:\s*\(.*\))?$/u.test(rest)) continue;
       // Legacy judgments include both "1 By order" and "1BY ORDER".
       inline.push(marker);
     } else if ((opinion || grounds(i)) && /^\s*\.(?:\s|$)/.test(rest)) {
       dotted.push(marker);
-      if (rest.trim() === '.' && !standalone.has(number)) standalone.set(number, i);
+      if (opinion && rest.trim() === '.' && !standalone.has(number)) standalone.set(number, i);
     } else if (opinion && /^\)\s/.test(rest)) {
       brackets.push(marker);
     }
   }
 
-  // Prefer standalone "N." to the contents (#112), unless these markers
-  // belong to a short list after the actual opinion (62002CC0385) or are
-  // isolated quotations in an opinion with "N. Text" paragraphs (62002CC0414).
-  const isBody = standalone.size * 2 > new Set(dotted.map(({ number }) => number)).size;
-  const preferred = isBody
-    ? dotted.filter(({ number, line }) => (standalone.get(number) ?? line) === line)
-    : [];
   const prefix = latestSequence(inline);
   const start = prefix.length > 1 ? inline.indexOf(prefix[0]) : 0;
   const longest = (layouts: ParagraphMarker[][]): ParagraphMarker[] =>
     layouts.reduce((a, b) => (a.length >= b.length ? a : b));
-  const dottedBody = longest([latestSequence(preferred), latestSequence(dotted)]);
-  const other = longest([
+  let best = longest([
     paragraphSequence(bare, false),
     paragraphSequence(inline.slice(start), true),
     paragraphSequence(brackets, true),
   ]);
-  // A judgment uses dotted paragraphs only if it has no others (62004TJ0276).
-  const best = opinion
-    ? longest([dottedBody, other])
-    : other.length || dottedBody.length < MIN_DOTTED_PARAGRAPHS
-      ? other
-      : dottedBody;
+  if (opinion) {
+    // Prefer standalone "N." to the contents (#112), unless these markers
+    // belong to a short list after the actual opinion (62002CC0385) or are
+    // isolated quotations in an opinion with "N. Text" paragraphs (62002CC0414).
+    const isBody = standalone.size * 2 > new Set(dotted.map(({ number }) => number)).size;
+    const preferred = isBody
+      ? dotted.filter(({ number, line }) => (standalone.get(number) ?? line) === line)
+      : [];
+    best = longest([latestSequence(preferred), latestSequence(dotted), best]);
+  } else if (dotted.length >= MIN_DOTTED_PARAGRAPHS) {
+    const quoted = quotedLines(lines, grounds);
+    // Undotted numbers may themselves be a quotation (62006CJ0373).
+    if (best.every(({ line }) => quoted.has(line))) {
+      const body = dottedJudgment(dotted, quoted);
+      if (body.length >= MIN_DOTTED_PARAGRAPHS) best = body;
+    }
+  }
   return new Map(best.map((marker) => [marker.line, marker]));
 }
 
