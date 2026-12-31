@@ -1,3 +1,5 @@
+import type { CallToolResult } from '@modelcontextprotocol/server';
+
 import type { OutlineEntry } from './utils.js';
 
 /**
@@ -7,7 +9,7 @@ import type { OutlineEntry } from './utils.js';
  * tool's registered outputSchema validates — present on every non-error result,
  * absent on errors (the SDK skips output validation when `isError` is set).
  */
-export interface ToolResult<T> {
+export interface ToolResult<T> extends CallToolResult {
   content: { type: 'text'; text: string }[];
   structuredContent?: T;
   isError?: true;

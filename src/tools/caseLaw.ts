@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 
 import {
   caseLawSchema,
@@ -9,7 +9,7 @@ import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import { parseProvision, provisionLabel } from '../services/provision.js';
 import type { CaseLawResult, ToolResult } from '../types.js';
-import { toCallToolResult, toolError } from '../utils.js';
+import { toolError } from '../utils.js';
 
 export async function handleEurlexCaseLaw(input: {
   query?: string;
@@ -70,7 +70,7 @@ export function registerCaseLawTool(server: McpServer): void {
       description:
         'Finds Court of Justice of the EU (CJEU) case law — judgments (JUDG), orders (ORDER), and Advocate General opinions (OPIN_AG) of the Court of Justice and the General Court. Look up rulings four ways (at least one required, combinable): query=case number (e.g. "C-131/12", "T-548/25", "26/62") or title/party substring (e.g. "Schrems"), celex_id=a sector-6 CELEX (e.g. "62012CJ0131"), ecli=a European Case Law Identifier (e.g. "ECLI:EU:C:2014:317"), or related_celex=a legal act\'s CELEX (e.g. "32016R0679") to get the case law interpreting that act. With related_celex, provision narrows to one article, paragraph, point or recital (e.g. "17", "17(1)(b)", "recital 39"); this also returns rulings that only cite it, ranked by provision_match.relevance (subject > discussed > mentioned) with the citing paragraphs — Cellar\'s provision tags are incomplete and missing for rulings of about the last six months. Narrow with court (COURT_JUSTICE/GENERAL_COURT), type, language, and inclusive date_from/date_to. Joined cases also accept citations such as "Rs. C–594/2012". For case law prefer this tool over eurlex_search: it is scoped to case law and understands ECLIs and act-to-case-law relations. Each hit returns celex, ecli, title, date, type, and eurlex_url (plus provision_match when provision is set; the result then also has total_matched and truncated).',
       inputSchema: caseLawSchema,
-      outputSchema: caseLawOutputSchema.shape,
+      outputSchema: caseLawOutputSchema,
       annotations: {
         title: 'Find CJEU case law',
         readOnlyHint: true,
@@ -79,7 +79,6 @@ export function registerCaseLawTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params, { signal }) =>
-      toCallToolResult(await runWithSignal(signal, () => handleEurlexCaseLaw(params))),
+    (params, { mcpReq }) => runWithSignal(mcpReq.signal, () => handleEurlexCaseLaw(params)),
   );
 }

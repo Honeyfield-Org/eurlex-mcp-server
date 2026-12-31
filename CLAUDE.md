@@ -71,7 +71,7 @@ follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`,
 ```
 src/
 ├── index.ts              # Entry point (stdio transport)
-├── http.ts               # Entry point (Streamable HTTP, Express, per-session)
+├── http.ts               # Entry point (Streamable HTTP, Express, stateless + legacy sessions)
 ├── server.ts             # createServer(): server instructions + registers 13 tools + the guide prompt
 ├── instructions.ts       # SERVER_INSTRUCTIONS sent on initialize (< 2048 chars, Claude Code truncates)
 ├── version.ts            # Shared VERSION constant (from package.json)
@@ -79,7 +79,7 @@ src/
 ├── languages.ts          # EU_LANGUAGES (24) — single source of truth; LANGUAGE_ENUM, LANGUAGE_ISO_MAP, DEFAULT_LANGUAGE
 ├── countries.ts          # EU member states (27) — single source of truth; alpha2↔alpha3, COUNTRY_ENUM
 ├── types.ts              # ToolResult<T> + per-tool output/param types
-├── utils.ts              # processContent / stripHtml / parseOutline / sortDedupSlice / toolError / toCallToolResult
+├── utils.ts              # processContent / stripHtml / parseOutline / sortDedupSlice / toolError
 ├── services/
 │   ├── caseNumber.ts     # Pure: CJEU case-number parser & sector-6 CELEX candidate expansion (#97)
 │   ├── cellarClient.ts   # ALL SPARQL + REST: CellarClient class, withRetry, TTL caches, escapeSparqlString
@@ -88,7 +88,6 @@ src/
 │   ├── effectDates.ts    # Pure: entry-into-force heuristic + merge of typed notice dates into MetadataResult
 │   ├── identifiers.ts    # Pure (network-free) ELI / OJ-ref → canonical-URI normalization
 │   ├── provision.ts      # Pure: provision parser, Cellar code regex, and citing-paragraph parser (#89)
-│   ├── schemaDialectShim.ts # Strips `$schema` (draft-07) from tools/list — workaround for #49, drop with #50
 │   └── ttlCache.ts       # TtlCache: read-only expiry, no timers, caches null ("not found")
 ├── schemas/               # One Zod file per tool: strict input schema + output schema
 │   ├── searchSchema.ts    # searchResultSchema is shared by search + eurovoc
@@ -131,12 +130,11 @@ Follow the schema → tool → client → registration chain:
    Cellar REST URLs with `cellarDocumentUrl` so treaty IDs like `12016E/TXT`
    remain one path segment. Keep the original CELEX in SPARQL and results.
 3. **Handler** (`src/tools/<name>.ts`): export `handleEurlexX(input)` returning a
-   `ToolResult<T>`, and `registerXTool(server)`. Wrap the return in
-   `toCallToolResult(...)` and route errors through `toolError(...)`.
+   `ToolResult<T>`, and `registerXTool(server)`. Route errors through `toolError(...)`.
 4. **Registration**: `server.registerTool(name, { description, inputSchema,
-   outputSchema: outputSchema.shape, annotations }, handler)`.
+   outputSchema, annotations }, handler)`.
    Passing only the input shape would silently drop unknown arguments. Wrap
-   network calls with `runWithSignal(extra.signal, ...)` to propagate cancellation.
+   network calls with `runWithSignal(mcpReq.signal, ...)` to propagate cancellation.
    `annotations` carries the display `title` plus `readOnlyHint: true`,
    `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` (the
    tools are read-only against an external API; only `eurlex_guide`, a static
@@ -259,16 +257,22 @@ change. Pushing the `v*` tag then drives `release.yml`:
 
 ## Hosting: Two Transports
 
-- **stdio** (`src/index.ts`): a single `McpServer`, used by local MCP clients
-  (Claude Desktop, Claude Code, `npx eurlex-mcp-server`).
-- **HTTP** (`src/http.ts`): Express + `StreamableHTTPServerTransport`, one
-  `McpServer` **per session**. `POST /mcp` creates/reuses a session, `GET /mcp`
-  is the SSE stream, `DELETE /mcp` tears it down; a request with an unknown or
-  expired session id gets **404** (the client must start a new session with a
-  fresh `initialize`), a request without one where one is required gets 400;
-  `GET /health` is the health check. Idle sessions are swept after
-  `SESSION_TTL_MS` (30 min); a 60 req/min rate limit is keyed on the session id
-  (or IP). The Docker `HEALTHCHECK` hits `/health`.
+Use MCP TypeScript SDK v2. Both transports share `createServer` and native
+JSON Schema 2020-12. Preserve support for both protocol generations.
+
+- **stdio** (`src/index.ts`): `serveStdio(createServer)` selects the protocol
+  from the opening exchange and keeps one server per connection.
+- **HTTP** (`src/http.ts`): Express checks the raw Host and Origin before
+  routing `POST /mcp` with `isLegacyRequest`. MCP 2026-07-28 requests go
+  to `createMcpHandler` through `toNodeHandler`, without a session.
+- **Legacy HTTP**: `initialize` creates a `NodeStreamableHTTPServerTransport`
+  and a server per session. `GET /mcp` streams events and `DELETE /mcp`
+  closes the session. A missing required ID returns 400. An expired or
+  unknown ID returns 404 unless the client is initializing a new session.
+  Idle sessions expire after 30 minutes. Only these sessions count toward
+  `activeSessions` at `GET /health`.
+- **Rate limit**: 60 requests per minute per active session, otherwise per
+  IP. Behind a proxy, stateless clients can share the proxy's quota.
 
 ### HTTP env vars
 
@@ -281,7 +285,7 @@ change. Pushing the `v*` tag then drives `release.yml`:
 
 DNS-rebinding protection compares the **raw** `Host` header as an exact string,
 so a reverse proxy in front must forward `Host` **unchanged** (e.g. nginx
-`proxy_set_header Host $host;`), including the port if non-default — otherwise
+`proxy_set_header Host $http_host;`), including the port if non-default — otherwise
 every request is rejected.
 
 ## MCP Tools (13)

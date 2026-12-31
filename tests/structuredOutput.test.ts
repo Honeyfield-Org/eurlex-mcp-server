@@ -1,7 +1,6 @@
 import { stripHtml } from '../src/utils.js'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 
 // ---------------------------------------------------------------------------
 // Mock the Cellar client at the module boundary. createServer() wires the real

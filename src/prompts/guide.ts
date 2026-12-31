@@ -1,4 +1,5 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
 
 /** The full research guide. Served by the `eurlex_guide` prompt and the `eurlex_guide` tool. */
 export const GUIDE_TEXT = `# EUR-Lex Research Guide
@@ -167,7 +168,7 @@ across all 24 official languages if it has no match.
 - Not every legal act has a consolidated version`;
 
 export function registerGuidePrompt(server: McpServer): void {
-  server.prompt('eurlex_guide', {}, () => ({
+  server.registerPrompt('eurlex_guide', { argsSchema: z.object({}) }, () => ({
     messages: [
       {
         role: 'user' as const,

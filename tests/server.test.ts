@@ -3,13 +3,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // ---------------------------------------------------------------------------
 // Mock the SDK — avoid real McpServer initialization
 // ---------------------------------------------------------------------------
-vi.mock('@modelcontextprotocol/sdk/server/mcp.js', () => ({
+vi.mock('@modelcontextprotocol/server', () => ({
   McpServer: vi.fn().mockImplementation(function () {
     return {
       connect: vi.fn(),
-      tool: vi.fn(),
       registerTool: vi.fn(),
-      prompt: vi.fn(),
       registerPrompt: vi.fn(),
     }
   }),
@@ -32,6 +30,10 @@ vi.mock('../src/tools/metadata.js', () => ({
 
 vi.mock('../src/tools/citations.js', () => ({
   registerCitationsTool: vi.fn(),
+}))
+
+vi.mock('../src/tools/preparatory.js', () => ({
+  registerPreparatoryTool: vi.fn(),
 }))
 
 vi.mock('../src/tools/eurovoc.js', () => ({
@@ -83,7 +85,7 @@ beforeEach(() => {
 // ===========================================================================
 describe('createServer()', () => {
   it('S0 – createServer passes server identity to McpServer', async () => {
-    const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js')
+    const { McpServer } = await import('@modelcontextprotocol/server')
     const { createServer } = await import('../src/server.js')
     const { VERSION } = await import('../src/version.js')
 
@@ -222,5 +224,14 @@ describe('createServer()', () => {
     createServer()
 
     expect(registerGuideTool).toHaveBeenCalledOnce()
+  })
+
+  it('S15 – createServer calls registerPreparatoryTool', async () => {
+    const { registerPreparatoryTool } = await import('../src/tools/preparatory.js')
+    const { createServer } = await import('../src/server.js')
+
+    createServer()
+
+    expect(registerPreparatoryTool).toHaveBeenCalledOnce()
   })
 })

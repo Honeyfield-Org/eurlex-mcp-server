@@ -1,6 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { createServer } from '../src/server.js'
 
 // ---------------------------------------------------------------------------
@@ -94,7 +93,7 @@ describe('Phase 5 – Smoke Tests', () => {
   // false, idempotentHint: true, openWorldHint: true (Task 5). This exercises
   // the real McpServer/Client round trip (registerXTool → tools/list), which
   // is the authoritative way to confirm the SDK actually surfaces `title`
-  // from the annotations object (SDK 1.x supports it — see ToolAnnotations).
+  // from the annotations object.
   it('eurlex_search has title, full annotation set, and a self-contained description', async () => {
     const pair = await createTestPair()
     pairs.push(pair)

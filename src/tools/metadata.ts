@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 
 import { CELEX_REGEX } from '../constants.js';
 import {
@@ -10,7 +10,7 @@ import { runOptionalQuery, runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import { mergeEffectDates } from '../services/effectDates.js';
 import type { MetadataResult, ToolResult } from '../types.js';
-import { toCallToolResult, toolError } from '../utils.js';
+import { toolError } from '../utils.js';
 
 export async function handleEurlexMetadata(input: {
   celex_id?: string;
@@ -76,7 +76,7 @@ export function registerMetadataTool(server: McpServer): void {
         'Fetches metadata for EU acts and case law. For judgments and Opinions of the Court, case_details gives procedure languages, Advocates General, opinion or view CELEX IDs, judges-rapporteur and court formations. Set include_case_references=true for national decisions and up to 20 literature entries with a total. Missing references mean Cellar has no record and do not rule out other sources. ' +
         'Includes dates (document, entry into force, application, end of validity, transposition), in-force status, authors, legal basis, EuroVoc descriptors and directory codes. date_entry_into_force and date_application are distinct. dates_effect lists every effect date with its type. dates_transposition lists all recorded deadlines. dates_end_of_validity retains concrete dates even when the act has open-ended validity. The title is empty if unavailable in the requested language. Provide exactly one of celex_id (e.g. "62000CJ0112"), eli (e.g. "reg/2016/679" or a full ELI URL) or oj_ref (e.g. "OJ:L_202401689").',
       inputSchema: metadataSchema,
-      outputSchema: metadataOutputSchema.shape,
+      outputSchema: metadataOutputSchema,
       annotations: {
         title: 'Get EU legal act metadata',
         readOnlyHint: true,
@@ -85,7 +85,6 @@ export function registerMetadataTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params, { signal }) =>
-      toCallToolResult(await runWithSignal(signal, () => handleEurlexMetadata(params))),
+    (params, { mcpReq }) => runWithSignal(mcpReq.signal, () => handleEurlexMetadata(params)),
   );
 }

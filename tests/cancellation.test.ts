@@ -1,5 +1,4 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createServer } from '../src/server.js'
@@ -34,7 +33,7 @@ function hang(_url: string, init: RequestInit): Promise<Response> {
 }
 
 function call(name: string, args: Record<string, unknown>, signal?: AbortSignal) {
-  const result = client.callTool({ name, arguments: args }, undefined, { signal })
+  const result = client.callTool({ name, arguments: args }, { signal })
   result.catch(() => undefined)
   return result
 }

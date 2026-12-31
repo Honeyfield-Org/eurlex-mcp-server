@@ -1,10 +1,10 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 
 import { eurovocSchema, eurovocOutputSchema } from '../schemas/eurovocSchema.js';
 import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { EurovocToolOutput, ToolResult } from '../types.js';
-import { toCallToolResult, toolError } from '../utils.js';
+import { toolError } from '../utils.js';
 
 export async function handleEurlexByEurovoc(input: {
   concept: string;
@@ -56,7 +56,7 @@ export function registerEurovocTool(server: McpServer): void {
       description:
         'Searches EU legal acts by EuroVoc thematic concept — the right tool for "documents about X" when the term may not appear in the title. Accepts a concept label in any official EU language (e.g. "artificial intelligence") or an HTTP(S) EuroVoc URI. Returns the selected URI, preferred label, match method and one result per CELEX. Tries the request language first, then other languages. Labels of up to three characters require an exact match. For ambiguous terms, use a full preferred label or URI.',
       inputSchema: eurovocSchema,
-      outputSchema: eurovocOutputSchema.shape,
+      outputSchema: eurovocOutputSchema,
       annotations: {
         title: 'Search EU law by topic',
         readOnlyHint: true,
@@ -65,7 +65,6 @@ export function registerEurovocTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params, { signal }) =>
-      toCallToolResult(await runWithSignal(signal, () => handleEurlexByEurovoc(params))),
+    (params, { mcpReq }) => runWithSignal(mcpReq.signal, () => handleEurlexByEurovoc(params)),
   );
 }

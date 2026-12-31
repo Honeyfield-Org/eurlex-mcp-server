@@ -33,7 +33,7 @@ No API key is needed: the EUR-Lex Cellar endpoint is public.
 ```
 src/
   index.ts           # Entry point — stdio transport
-  http.ts            # Entry point — Streamable HTTP (Express, one McpServer per session)
+  http.ts            # Entry point — Streamable HTTP (Express, stateless + legacy sessions)
   server.ts          # createServer(): server instructions, tool + prompt registration
   instructions.ts    # Short routing text sent as server `instructions` on initialize
   version.ts         # VERSION constant (from package.json)
@@ -41,7 +41,7 @@ src/
   languages.ts       # The 24 EU languages — single source of truth (LANGUAGE_ENUM, DEFAULT_LANGUAGE)
   countries.ts       # The 27 member states — single source of truth (COUNTRY_ENUM)
   types.ts           # ToolResult<T> + per-tool output/param types
-  utils.ts           # processContent, toolError, toCallToolResult, …
+  utils.ts           # processContent, toolError, …
   schemas/           # One Zod file per tool: input schema + output schema
   tools/             # Thin handlers — one file per tool (handleEurlexX + registerXTool)
   services/
@@ -175,8 +175,8 @@ Follow the schema → client → handler → registration → docs chain:
    });
    ```
 
-   Object-level rules ("exactly one of …") go in a `superRefine`; the SDK strips it, so the
-   handler must re-validate with an explicit `.parse()`.
+   Keep object-level rules such as “exactly one identifier” in a `superRefine`.
+   Parse the refined schema in the handler so direct calls enforce it too.
 
 2. **Client method** in `src/services/cellarClient.ts` — build the SPARQL/REST call there,
    escape user strings with `escapeSparqlString` (plus `escapeRegexMetachars` inside a
@@ -186,12 +186,13 @@ Follow the schema → client → handler → registration → docs chain:
 3. **Handler + registration** in `src/tools/<name>.ts`:
 
    ```typescript
-   import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+   import type { McpServer } from '@modelcontextprotocol/server';
 
    import { myToolOutputSchema, myToolSchema } from '../schemas/myToolSchema.js';
+   import { runWithSignal } from '../services/cancellation.js';
    import { sharedCellarClient } from '../services/cellarClient.js';
    import type { MyToolResult, ToolResult } from '../types.js';
-   import { toCallToolResult, toolError } from '../utils.js';
+   import { toolError } from '../utils.js';
 
    export async function handleEurlexMyTool(input: {
      celex_id: string;
@@ -213,8 +214,8 @@ Follow the schema → client → handler → registration → docs chain:
        'eurlex_my_tool',
        {
          description: 'Self-contained description: what it returns, inputs, when to use another tool.',
-         inputSchema: myToolSchema.shape,
-         outputSchema: myToolOutputSchema.shape,
+         inputSchema: myToolSchema,
+         outputSchema: myToolOutputSchema,
          annotations: {
            title: 'Short display title',
            readOnlyHint: true,
@@ -223,14 +224,13 @@ Follow the schema → client → handler → registration → docs chain:
            openWorldHint: true,
          },
        },
-       async (params) => toCallToolResult(await handleEurlexMyTool(params)),
+       (params, { mcpReq }) => runWithSignal(mcpReq.signal, () => handleEurlexMyTool(params)),
      );
    }
    ```
 
    Tools that call Cellar set `openWorldHint: true`; only a static tool such as `eurlex_guide`
-   sets it to `false`. Use `server.registerTool(...)`; the older `server.tool(...)` overloads are deprecated in
-   the MCP SDK.
+   sets it to `false`. Pass both full Zod schemas to `server.registerTool(...)`.
 
 4. **Register** the tool in `createServer()` in `src/server.ts`.
 

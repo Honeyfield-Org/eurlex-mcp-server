@@ -35,7 +35,7 @@ describe('Phase 1 Eval – Foundation', () => {
       }
     )
 
-    it.each(['@modelcontextprotocol/sdk', 'express', 'zod'])(
+    it.each(['@modelcontextprotocol/server', '@modelcontextprotocol/node', 'express', 'zod'])(
       'has dependency: %s',
       (dep) => {
         expect(pkg.dependencies).toHaveProperty(dep)
