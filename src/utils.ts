@@ -454,7 +454,7 @@ const QUOTE_ENDINGS: Record<string, string> = {
 };
 
 // A closing mark can precede footnotes or several source references.
-const EMPHASIS_NOTE = /[,–—]\s+(?:emphasis added|Hervorhebung nur hier)\.?$/i;
+const EMPHASIS_NOTE = /[,–—]\s+(?:emphasis added|Hervorhebung nur hier)[.,;:!?]?$/i;
 const QUOTE_END =
   /([’‘»”“«"'])(?:\s*(?:\[[^[\]]*\]|\((?:[^()]|\([^()]*\))*\)))*\s*[).,;:!?·…]{0,2}$/;
 
@@ -481,7 +481,8 @@ function quotedLines(lines: string[], grounds: (line: number) => boolean): Set<n
       // Prefer a numbered passage over a short quoted term in its introduction.
       const intro =
         /(?:^|\s)([‘‚’«“„»”"'])(?=\s*\d{1,4}\.\s)/.exec(text) ??
-        /(?:^|:\s+)([‘‚’«“„»”"'])(?=.)/.exec(text);
+        // Dutch 's-Gravenhage and 't Hof do not open quotations.
+        /(?:^|:\s+)(?!['’][st](?!\p{L}))([‘‚’«“„»”"'])(?=.)/u.exec(text);
       if (!intro) continue;
       text = text.slice(intro.index + intro[0].length);
       if (intro.index > 0 && closesInline(text, intro[1])) continue;
@@ -499,9 +500,15 @@ function quotedLines(lines: string[], grounds: (line: number) => boolean): Set<n
       if (marks.split(open).length % 2 === 0) continue;
     } else if (before.lastIndexOf(open) > before.lastIndexOf(end[1])) continue;
     for (let j = start + 1; j <= i; j++) quoted.add(j);
-    // "Members’ rights" may wrap after the apostrophe. Keep the lines
-    // already confirmed even if this turns out to be the closing mark.
-    if (/s’$/i.test(text) && /^\s*\p{Ll}/u.test(lines[i + 1] ?? '')) start = i;
+    const next = lines[i + 1] ?? '';
+    // "Members’ rights" may wrap after the apostrophe. Before punctuation,
+    // require a numbered continuation with its own closing mark.
+    const wrapped = /s’$/i.test(text) && /^\s*\p{Ll}/u.test(next);
+    const continued =
+      open === '‘' &&
+      /s’(?:\)|\s+[.,;:!?])$/i.test(text) &&
+      /^\s*\d{1,4}\.\s[^‘]*’[.,;:!?]?$/.test(next);
+    if (wrapped || continued) start = i;
     else open = '';
   }
   return quoted;

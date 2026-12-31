@@ -529,6 +529,9 @@ describe('parseOutline() — audit 2026-12-30', () => {
     ['62004TJ0355 NLD', '<p>„2. De instellingen</p><p>4. Wanneer</p><p>5. Een lidstaat.”</p>'],
     ['62006TJ0409 POL', '<p>„1. Cło</p><p>2. Produkt</p><p>4. Dla celów »produktu«”.</p>'],
     ['62004TJ0016 NLD', '<p>„Verschillende behandeling</p><p>25 Schending</p><p>26 De kenmerken.”</p>'],
+    ['Dutch place name', "<p>'s-Gravenhage</p><p>„3. Omvang</p><p>4. Toegang.”</p>"],
+    ['Dutch genitive', '<p>’s Hofs rechtspraak</p><p>„3. Omvang</p><p>4. Toegang.”</p>'],
+    ['Dutch article after colon', "<p>na: 't Hof</p><p>„3. Omvang</p><p>4. Toegang.”</p>"],
     ['Danish guillemets', '<p>»3. Omfang</p><p>4. Adgang.«</p>'],
     ['Swedish quotes', '<p>”3. Omfattning</p><p>4. Tillgång.”</p>'],
     ['straight quotes', '<p>"3. Scope</p><p>4. Access."</p>'],
@@ -547,6 +550,8 @@ describe('parseOutline() — audit 2026-12-30', () => {
     ['trailing attribution', '<p>‘3. Scope</p><p>4. Access’ (emphasis added).</p>'],
     ['unbracketed attribution', '<p>‘3. Scope</p><p>4. Access’, emphasis added.</p>'],
     ['dash before attribution', '<p>‘3. Scope</p><p>4. Access’ — emphasis added.</p>'],
+    ['semicolon after attribution', '<p>‘3. Scope</p><p>4. Access’, emphasis added;</p>'],
+    ['dash and attribution', '<p>‘3. Scope</p><p>4. Access’ — emphasis added!</p>'],
     ['German attribution', '<p>„3. Umfang</p><p>4. Zugang“, Hervorhebung nur hier.</p>'],
     ['square brackets', '<p>‘3. Scope</p><p>4. Access’ [emphasis added].</p>'],
     ['nested parentheses', '<p>‘3. Scope</p><p>4. Access’ (OJ L 1 (p. 40)).</p>'],
@@ -559,6 +564,8 @@ describe('parseOutline() — audit 2026-12-30', () => {
     ['inline possessive', '<p>Article 2 provides: ‘3. A member’s right to appeal.</p><p>4. Access’.</p>'],
     ['plural possessive', '<p>Article 2 provides: ‘3. The States’ authorities decide.</p><p>4. Access.’</p>'],
     ['possessive apostrophe', '<p>‘3. The Members’</p><p>rights are protected.</p><p>4. Access’.</p>'],
+    ['parenthesized possessive', '<p>‘3. Rights (of Members’)</p><p>4. Access.’</p>'],
+    ['possessive before semicolon', '<p>‘3. Rights of Members’ ;</p><p>4. Access.’</p>'],
     ['lowercase continuation', '<p>‘3. Scope</p><p>4. Rights of States’</p><p>and that is so.</p>'],
   ])('A12 – keeps dotted judgment offsets across a numbered quotation (%s)', (_, quote) => {
     const grounds = list(12, 'Finding').replace('<p>4.', quote + '<p>4.')
@@ -568,6 +575,14 @@ describe('parseOutline() — audit 2026-12-30', () => {
         `Paragraph ${i + 1}`, plain.indexOf(`${i + 1}. Finding`),
       ]),
     )
+  })
+
+  it.each([')', ' ;'])('A12 – keeps paragraph 4 after a genuine closing quote before %s', (end) => {
+    const grounds = list(12, 'Finding')
+      .replace('<p>4.', `<p>‘3. Rights of Members’${end}</p><p>4.`)
+      .replace('<p>5.', '<p>‘Other terms</p><p>apply.’</p><p>4. Background</p><p>5.')
+    const { plain, entries } = outline(judgment(grounds), true)
+    expect(entries[3]).toMatchObject({ label: 'Paragraph 4', offset: plain.indexOf('4. Finding') })
   })
 
   it('A12 – keeps the paragraph that introduces a quotation on the same line', () => {
