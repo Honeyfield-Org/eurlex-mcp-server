@@ -1,5 +1,6 @@
 import { describe, test, expect, afterEach, beforeEach, vi } from 'vitest'
 import http from 'node:http'
+import { text } from 'node:stream/consumers'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { createApp } from '../src/http.js'
 import { currentSignal } from '../src/services/cancellation.js'
@@ -276,6 +277,46 @@ describe('HTTP transport', () => {
     }
   })
 
+  test('slow 2026 tools/call sends an SSE keepalive before its result', async () => {
+    const srv = await startServer()
+    close = srv.close
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const search = vi.spyOn(sharedCellarClient, 'sparqlQuery').mockImplementationOnce(async () => {
+      await vi.advanceTimersByTimeAsync(15_000)
+      return { results: [], sparql: '' }
+    })
+    try {
+      const res = await fetch(`${srv.baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+          'Mcp-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': 'eurlex_search',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0', method: 'tools/call', id: 1,
+          params: {
+            name: 'eurlex_search', arguments: { query: 'example' },
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientInfo': INIT_BODY.params.clientInfo,
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        }),
+      })
+      const body = await res.text()
+      expect(search).toHaveBeenCalledOnce()
+      expect(res.headers.get('content-type')).toContain('text/event-stream')
+      expect(body).toMatch(/^: keepalive\n\n[\s\S]*data: /)
+      expect(JSON.parse(body.split('data: ').at(-1)!)).toMatchObject({
+        id: 1, result: { structuredContent: { results: [], total: 0 } },
+      })
+    } finally {
+      search.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   test('modern claims without required metadata are not dispatched as legacy requests', async () => {
     const srv = await startServer()
     close = srv.close
@@ -452,6 +493,22 @@ describe('HTTP transport', () => {
         })
       })
     }
+
+    test('malformed Host without an allow-list returns a JSON-RPC 400 without a stack', async () => {
+      const srv = await startServer()
+      close = srv.close
+      // fetch normalizes Host, so set the raw header with node:http.
+      const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        http.request(`${srv.baseUrl}/mcp`, {
+          method: 'POST', headers: { Host: 'a b', 'Content-Type': 'application/json' },
+        }, resolve).on('error', reject).end(JSON.stringify(INIT_BODY))
+      })
+      const body = await text(res)
+      expect(res.statusCode).toBe(400)
+      expect(res.headers['content-type']).toContain('application/json')
+      expect(JSON.parse(body)).toMatchObject({ jsonrpc: '2.0', error: { code: expect.any(Number) } })
+      expect(body).not.toMatch(/stack|node_modules|http\.ts/)
+    })
 
     test('logs a one-line startup warning when MCP_ALLOWED_HOSTS is not set', () => {
       warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})

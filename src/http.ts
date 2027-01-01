@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 
 import {
   NodeStreamableHTTPServerTransport,
@@ -35,6 +36,23 @@ export function createApp(): {
   lastSeen: Map<string, number>;
 } {
   const app = express();
+  const proxies = parseHostList(process.env.MCP_TRUSTED_PROXIES);
+  if (proxies) {
+    // Express also accepts shorthand addresses. Only trust explicit IPs and CIDRs.
+    for (const proxy of proxies) {
+      const [address, prefix, extra] = proxy.split('/');
+      const family = isIP(address);
+      if (
+        !family ||
+        extra !== undefined ||
+        (prefix !== undefined &&
+          (!/^[1-9]\d*$/.test(prefix) || Number(prefix) > (family === 4 ? 32 : 128)))
+      ) {
+        throw new Error('MCP_TRUSTED_PROXIES requires IP addresses or CIDRs with nonzero prefixes');
+      }
+    }
+    app.set('trust proxy', proxies);
+  }
 
   // DNS rebinding protection is strictly opt-in via MCP_ALLOWED_HOSTS: this server
   // is deployed publicly (mcp.honeyfield.at) with no auth, and defaulting protection
@@ -90,12 +108,28 @@ export function createApp(): {
 
   // A modern request has its own client envelope, including server/discover.
   // Leave malformed modern requests to the SDK for protocol-correct errors.
-  const modern = toNodeHandler(createMcpHandler(createServer, { legacy: 'reject' }));
+  // Auto mode waits for a result. SSE sends keepalives during slow Cellar reads.
+  const modern = toNodeHandler(
+    createMcpHandler(createServer, { legacy: 'reject', responseMode: 'sse' }),
+  );
   app.post('/mcp', async (req, res, next) => {
+    let probe;
     try {
-      const probe = await toWebRequest(req, req.body);
+      probe = await toWebRequest(req, req.body);
+    } catch {
+      res.status(400).json({
+        jsonrpc: '2.0',
+        error: { code: -32600, message: 'Invalid HTTP request' },
+        id: null,
+      });
+      return;
+    }
+    try {
       if (await isLegacyRequest(probe, req.body)) next();
-      else await modern(req, res, req.body);
+      else {
+        await modern(req, res, req.body);
+        if (res.statusCode >= 500) console.error('MCP HTTP request failed:', res.statusCode);
+      }
     } catch (error) {
       next(error);
     }

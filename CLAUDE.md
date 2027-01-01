@@ -261,10 +261,12 @@ Use MCP TypeScript SDK v2. Both transports share `createServer` and native
 JSON Schema 2020-12. Preserve support for both protocol generations.
 
 - **stdio** (`src/index.ts`): `serveStdio(createServer)` selects the protocol
-  from the opening exchange and keeps one server per connection.
+  from the opening exchange and keeps one server per connection. Clients must
+  keep stdin open until all replies arrive. EOF cancels outstanding requests.
 - **HTTP** (`src/http.ts`): Express checks the raw Host and Origin before
   routing `POST /mcp` with `isLegacyRequest`. MCP 2026-07-28 requests go
-  to `createMcpHandler` through `toNodeHandler`, without a session.
+  to `createMcpHandler` through `toNodeHandler`, without a session. Keep
+  `responseMode: 'sse'` so slow calls send a heartbeat every 15 seconds.
 - **Legacy HTTP**: `initialize` creates a `NodeStreamableHTTPServerTransport`
   and a server per session. `GET /mcp` streams events and `DELETE /mcp`
   closes the session. A missing required ID returns 400. An expired or
@@ -272,7 +274,7 @@ JSON Schema 2020-12. Preserve support for both protocol generations.
   Idle sessions expire after 30 minutes. Only these sessions count toward
   `activeSessions` at `GET /health`.
 - **Rate limit**: 60 requests per minute per active session, otherwise per
-  IP. Behind a proxy, stateless clients can share the proxy's quota.
+  IP (IPv6 /56). Only trust forwarded addresses from configured proxies.
 
 ### HTTP env vars
 
@@ -281,6 +283,7 @@ JSON Schema 2020-12. Preserve support for both protocol generations.
 | `PORT` | HTTP listen port (default **3001**; Dockerfile `EXPOSE`s 3001). |
 | `MCP_ALLOWED_HOSTS` | Comma-separated exact `Host` allow-list. **Opt-in** DNS-rebinding protection: unset → protection off + a one-line startup warning. Set it on any public deployment. |
 | `MCP_ALLOWED_ORIGINS` | Comma-separated `Origin` allow-list; only enforced together with `MCP_ALLOWED_HOSTS`. |
+| `MCP_TRUSTED_PROXIES` | Proxy IPs or CIDRs, comma-separated. Default uses the socket peer. Set only for proxies that sanitize `X-Forwarded-For`. Check the gateway instructions in README before rollout. |
 | `EURLEX_DEFAULT_LANGUAGE` | Default language (Cellar 3-letter code, case-insensitive) tools use when `language` is omitted; unset or invalid → `ENG` (invalid logs a one-line stderr warning). Read once at startup; **not HTTP-only** — also honored under stdio, and applies to all sessions of an HTTP process. Feeds `DEFAULT_LANGUAGE` in `languages.ts`. |
 
 DNS-rebinding protection compares the **raw** `Host` header as an exact string,

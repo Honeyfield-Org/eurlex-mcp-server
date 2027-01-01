@@ -155,15 +155,23 @@ Both stdio and Streamable HTTP support MCP 2026-07-28 and earlier clients using
 `initialize`. The TypeScript SDK v2 serves the same 13 tools, guide prompt and
 instructions over both transports. Tool schemas use JSON Schema 2020-12.
 
+For stdio scripts, keep the server's stdin open until you have read all replies.
+SDK v2 treats end-of-file as a disconnect and cancels pending calls. A one-shot
+pipe that closes immediately after writing a request can lose the response.
+
 ### HTTP Transport (Remote Deployments)
 
 Use the same `/mcp` URL for both protocols. Modern requests are stateless.
 Earlier clients keep their session ID and can reconnect with `initialize` after
 a 404. The `activeSessions` count at `/health` includes only those older sessions.
 
+The server streams modern responses over SSE and sends a keepalive every
+15 seconds during slow tool calls. Disable proxy buffering on `/mcp` and set
+the idle timeout above 15 seconds.
+
 The limit is 60 requests per minute per active session or, without a recognized
-session, per IP address. Behind a reverse proxy, stateless clients can share
-the proxy's IP quota. The app does not trust forwarded IP headers.
+session, per IP address (IPv6 /56). By default the server uses the socket peer.
+Behind a proxy this can put all stateless requests and new sessions in one quota.
 
 When running the server over HTTP (`pnpm start:http` / `dist/http.js`) instead of stdio, it's exposed
 to any client that can reach it over the network. To protect against DNS rebinding attacks, set these
@@ -173,11 +181,20 @@ environment variables:
 |----------|----------|--------------|
 | `MCP_ALLOWED_HOSTS` | no (but strongly recommended for public deployments) | Comma-separated list of allowed `Host` header values. Must match the header **exactly**, including the port if the server isn't reachable on the default HTTP(S) port. |
 | `MCP_ALLOWED_ORIGINS` | no | Comma-separated list of allowed `Origin` header values. Only enforced when `MCP_ALLOWED_ORIGINS` is set together with `MCP_ALLOWED_HOSTS`. |
+| `MCP_TRUSTED_PROXIES` | no | Comma-separated proxy IP addresses or CIDRs. Leave unset for direct connections. Invalid addresses and zero-length prefixes prevent startup. |
 | `EURLEX_DEFAULT_LANGUAGE` | no | Default language (Cellar 3-letter code, case-insensitive) used when a tool call omits `language`; unset or invalid falls back to `ENG`. Read once at startup and applied to all sessions. **Also honored under stdio** -- see [Default language](#default-language). |
 
 Forward the original `Host` header unchanged, including any port (nginx
 `proxy_set_header Host $http_host;`). The server checks both allow-lists before
 routing protocol versions. A missing `Origin` is allowed for non-browser clients.
+
+For per-client limits, set `MCP_TRUSTED_PROXIES` to the actual addresses of
+your proxies as seen by the server. At the public edge, overwrite
+`X-Forwarded-For` with the connecting client's address. Each trusted internal
+proxy must append its peer's address. Express walks this chain from the socket
+toward the client and stops at the first untrusted IP. Only include networks
+reserved for your proxies. Verify independent `RateLimit` counters from two
+different client addresses before rollout.
 
 Production example:
 
