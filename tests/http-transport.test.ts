@@ -3,6 +3,7 @@ import http from 'node:http'
 import { text } from 'node:stream/consumers'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { createApp } from '../src/http.js'
+import * as server from '../src/server.js'
 import { currentSignal } from '../src/services/cancellation.js'
 import { sharedCellarClient } from '../src/services/cellarClient.js'
 
@@ -101,6 +102,32 @@ describe('HTTP transport', () => {
   })
 
   // --- POST /mcp errors ---
+
+  test('malformed JSON returns a JSON-RPC parse error without input or stack details', async () => {
+    const srv = await startServer()
+    close = srv.close
+    const res = await fetch(`${srv.baseUrl}/mcp`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"private-input":}',
+    })
+    const body = await res.text()
+    expect(res.status).toBe(400)
+    expect(res.headers.get('content-type')).toContain('application/json')
+    expect(JSON.parse(body)).toMatchObject({ jsonrpc: '2.0', id: null, error: { code: -32700 } })
+    expect(body).not.toMatch(/private-input|stack|node_modules|http\.ts/)
+  })
+
+  test('oversized JSON still returns 413', async () => {
+    const srv = await startServer()
+    close = srv.close
+    const res = await fetch(`${srv.baseUrl}/mcp`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: 'x'.repeat(102_400) }),
+    })
+    expect(res.status).toBe(413)
+    expect(await res.json()).toEqual({
+      jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid HTTP request' },
+    })
+  })
 
   test('POST /mcp without initialize request returns 400', async () => {
     const srv = await startServer()
@@ -317,7 +344,41 @@ describe('HTTP transport', () => {
     }
   })
 
-  test('modern claims without required metadata are not dispatched as legacy requests', async () => {
+  test('modern server factory failure logs the cause only on the server', async () => {
+    const cause = new Error('test factory failure')
+    const factory = vi.spyOn(server, 'createServer').mockImplementationOnce(() => { throw cause })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const srv = await startServer()
+      close = srv.close
+      const res = await fetch(`${srv.baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+          'Mcp-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/list',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0', method: 'tools/list', id: 1,
+          params: { _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientInfo': INIT_BODY.params.clientInfo,
+            'io.modelcontextprotocol/clientCapabilities': {},
+          } },
+        }),
+      })
+      expect(factory).toHaveBeenCalledOnce()
+      expect(res.status).toBe(500)
+      expect(await res.text()).not.toContain(cause.message)
+      expect(log.mock.calls.flat().map(String).join(' ')).toContain(cause.message)
+    } finally {
+      log.mockRestore()
+      factory.mockRestore()
+    }
+  })
+
+  test('modern claims without required metadata are not dispatched as legacy requests', async ({ onTestFinished }) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => { log.mockRestore() })
     const srv = await startServer()
     close = srv.close
     const res = await fetch(`${srv.baseUrl}/mcp`, {
@@ -331,6 +392,7 @@ describe('HTTP transport', () => {
     expect(res.status).toBe(400)
     expect(await res.json()).toMatchObject({ id: 1, error: { code: -32602 } })
     expect(srv.transports.size).toBe(0)
+    expect(log).not.toHaveBeenCalled()
   })
 
   test('legacy tools/list uses the default or explicit JSON Schema 2020-12 dialect (#49)', async () => {

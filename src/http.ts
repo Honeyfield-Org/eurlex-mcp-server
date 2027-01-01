@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 
@@ -16,6 +17,35 @@ import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 
 import { SESSION_TTL_MS } from './constants.js';
 import { createServer } from './server.js';
+
+// Both SDK layers can report errors before the HTTP status is known. Keep
+// the cause local to the request so client rejections stay out of server logs.
+const diagnostics = new AsyncLocalStorage<{ cause?: Error }>();
+function onerror(error: Error): void {
+  const current = diagnostics.getStore();
+  if (current) current.cause = error;
+}
+
+// Express's default development error page includes parser input and file paths.
+const handleBodyError: express.ErrorRequestHandler = (
+  error: { status?: number; type?: string },
+  _req,
+  res,
+  next,
+) => {
+  if (!error.status || error.status < 400 || error.status >= 500) {
+    next(error);
+    return;
+  }
+  res.status(error.status).json({
+    jsonrpc: '2.0',
+    error:
+      error.type === 'entity.parse.failed'
+        ? { code: -32700, message: 'Parse error' }
+        : { code: -32600, message: 'Invalid HTTP request' },
+    id: null,
+  });
+};
 
 /**
  * Parses a comma-separated env var into a trimmed, non-empty list of entries.
@@ -105,12 +135,14 @@ export function createApp(): {
     }),
   );
   app.use(express.json());
+  app.use(handleBodyError);
 
   // A modern request has its own client envelope, including server/discover.
   // Leave malformed modern requests to the SDK for protocol-correct errors.
   // Auto mode waits for a result. SSE sends keepalives during slow Cellar reads.
   const modern = toNodeHandler(
-    createMcpHandler(createServer, { legacy: 'reject', responseMode: 'sse' }),
+    createMcpHandler(createServer, { legacy: 'reject', responseMode: 'sse', onerror }),
+    { onerror },
   );
   app.post('/mcp', async (req, res, next) => {
     let probe;
@@ -127,8 +159,11 @@ export function createApp(): {
     try {
       if (await isLegacyRequest(probe, req.body)) next();
       else {
-        await modern(req, res, req.body);
-        if (res.statusCode >= 500) console.error('MCP HTTP request failed:', res.statusCode);
+        const diagnostic: { cause?: Error } = {};
+        await diagnostics.run(diagnostic, () => modern(req, res, req.body));
+        if (res.statusCode >= 500) {
+          console.error('MCP HTTP request failed:', res.statusCode, diagnostic.cause);
+        }
       }
     } catch (error) {
       next(error);
