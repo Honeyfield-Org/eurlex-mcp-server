@@ -163,7 +163,7 @@ describe('Phase 3 Eval – Tools + Prompt', () => {
       let capturedCallback: (() => any) | undefined
 
       const mockServer = {
-        prompt: (_name: string, _schema: any, callback: () => any) => {
+        registerPrompt: (_name: string, _config: unknown, callback: () => any) => {
           capturedCallback = callback
         },
       }

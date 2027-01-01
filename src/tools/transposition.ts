@@ -1,10 +1,10 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 
 import { transpositionSchema, transpositionOutputSchema } from '../schemas/transpositionSchema.js';
 import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { ToolResult, TranspositionResult } from '../types.js';
-import { toCallToolResult, toolError } from '../utils.js';
+import { toolError } from '../utils.js';
 
 export async function handleEurlexTransposition(input: {
   celex_id: string;
@@ -57,7 +57,7 @@ export function registerTranspositionTool(server: McpServer): void {
       description:
         'Lists the national implementing measures (NIMs) EU member states enacted to transpose a given EU directive into national law — the answer to "how did member state X implement directive Y" for transposition and compliance tracking. Input celex_id is the directive\'s sector-3 CELEX (e.g. "32022L2555" for NIS2, "31995L0046" for the Data Protection Directive); optionally filter by country (2-letter member-state code, e.g. "DE"). Each result gives the member state, the national measure\'s title (in that state\'s own official language — not translated), its date, the sector-7 NIM CELEX reference, and a EUR-Lex URL. results is capped at limit. total_found is the full count, or null when the count failed or disagreed with the page. A null count means completeness is unknown. For the directive itself use eurlex_fetch/eurlex_metadata; regulations and decisions have no NIMs.',
       inputSchema: transpositionSchema,
-      outputSchema: transpositionOutputSchema.shape,
+      outputSchema: transpositionOutputSchema,
       annotations: {
         title: 'Find national transposition measures',
         readOnlyHint: true,
@@ -66,7 +66,6 @@ export function registerTranspositionTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params, { signal }) =>
-      toCallToolResult(await runWithSignal(signal, () => handleEurlexTransposition(params))),
+    (params, { mcpReq }) => runWithSignal(mcpReq.signal, () => handleEurlexTransposition(params)),
   );
 }

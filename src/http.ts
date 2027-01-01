@@ -1,13 +1,51 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
+import {
+  NodeStreamableHTTPServerTransport,
+  toNodeHandler,
+  toWebRequest,
+} from '@modelcontextprotocol/node';
+import {
+  createMcpHandler,
+  isInitializeRequest,
+  isLegacyRequest,
+} from '@modelcontextprotocol/server';
 import express, { type Request, type Response } from 'express';
-import rateLimit from 'express-rate-limit';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 
 import { SESSION_TTL_MS } from './constants.js';
 import { createServer } from './server.js';
-import { withStrippedSchemaDialect } from './services/schemaDialectShim.js';
+
+// Both SDK layers can report errors before the HTTP status is known. Keep
+// the cause local to the request so client rejections stay out of server logs.
+const diagnostics = new AsyncLocalStorage<{ cause?: Error }>();
+function onerror(error: Error): void {
+  const current = diagnostics.getStore();
+  if (current) current.cause = error;
+}
+
+// Express's default development error page includes parser input and file paths.
+const handleBodyError: express.ErrorRequestHandler = (
+  error: { status?: number; type?: string },
+  _req,
+  res,
+  next,
+) => {
+  if (!error.status || error.status < 400 || error.status >= 500) {
+    next(error);
+    return;
+  }
+  res.status(error.status).json({
+    jsonrpc: '2.0',
+    error:
+      error.type === 'entity.parse.failed'
+        ? { code: -32700, message: 'Parse error' }
+        : { code: -32600, message: 'Invalid HTTP request' },
+    id: null,
+  });
+};
 
 /**
  * Parses a comma-separated env var into a trimmed, non-empty list of entries.
@@ -22,39 +60,115 @@ function parseHostList(value: string | undefined): string[] | undefined {
   return entries.length > 0 ? entries : undefined;
 }
 
-// Rate limiting: each MCP request triggers upstream EUR-Lex API calls
-export const mcpLimiter = rateLimit({
-  windowMs: 60_000,
-  max: 60,
-  standardHeaders: 'draft-7',
-  legacyHeaders: false,
-  keyGenerator: (req) => (req.headers['mcp-session-id'] as string) || req.ip || 'unknown',
-  message: { error: 'Too many requests. Please try again later.' },
-  validate: { keyGeneratorIpFallback: false },
-});
-
 export function createApp(): {
   app: express.Express;
-  transports: Map<string, StreamableHTTPServerTransport>;
+  transports: Map<string, NodeStreamableHTTPServerTransport>;
   lastSeen: Map<string, number>;
 } {
   const app = express();
-  app.use(express.json());
-  app.use('/mcp', mcpLimiter);
+  const proxies = parseHostList(process.env.MCP_TRUSTED_PROXIES);
+  if (proxies) {
+    // Express also accepts shorthand addresses. Only trust explicit IPs and CIDRs.
+    for (const proxy of proxies) {
+      const [address, prefix, extra] = proxy.split('/');
+      const family = isIP(address);
+      if (
+        !family ||
+        extra !== undefined ||
+        (prefix !== undefined &&
+          (!/^[1-9]\d*$/.test(prefix) || Number(prefix) > (family === 4 ? 32 : 128)))
+      ) {
+        throw new Error('MCP_TRUSTED_PROXIES requires IP addresses or CIDRs with nonzero prefixes');
+      }
+    }
+    app.set('trust proxy', proxies);
+  }
 
   // DNS rebinding protection is strictly opt-in via MCP_ALLOWED_HOSTS: this server
   // is deployed publicly (mcp.honeyfield.at) with no auth, and defaulting protection
   // on would break existing deployments whose env doesn't set it yet.
   const allowedHosts = parseHostList(process.env.MCP_ALLOWED_HOSTS);
   const allowedOrigins = parseHostList(process.env.MCP_ALLOWED_ORIGINS);
-  const dnsRebindingProtectionEnabled = allowedHosts !== undefined;
-
-  if (!dnsRebindingProtectionEnabled) {
+  if (!allowedHosts) {
     console.warn('MCP_ALLOWED_HOSTS not set — DNS rebinding protection disabled');
   }
 
-  const transports = new Map<string, StreamableHTTPServerTransport>();
+  const transports = new Map<string, NodeStreamableHTTPServerTransport>();
   const lastSeen = new Map<string, number>();
+
+  // The SDK's Express helpers compare hostnames only. Keep our exact Host
+  // (including port) and Origin (including scheme) checks before both paths.
+  if (allowedHosts) {
+    app.use('/mcp', (req, res, next) => {
+      const { host, origin } = req.headers;
+      const invalidHost = !host || !allowedHosts.includes(host);
+      if (
+        invalidHost ||
+        (origin !== undefined && allowedOrigins && !allowedOrigins.includes(origin))
+      ) {
+        res.status(403).json({
+          jsonrpc: '2.0',
+          error: {
+            code: -32000,
+            message: invalidHost ? 'Invalid Host header' : 'Invalid Origin header',
+          },
+          id: null,
+        });
+        return;
+      }
+      next();
+    });
+  }
+
+  app.use(
+    '/mcp',
+    rateLimit({
+      windowMs: 60_000,
+      max: 60,
+      standardHeaders: 'draft-7',
+      legacyHeaders: false,
+      keyGenerator: (req) => {
+        const sid = req.get('mcp-session-id');
+        return sid && transports.has(sid) ? sid : ipKeyGenerator(req.ip ?? 'unknown');
+      },
+      message: { error: 'Too many requests. Please try again later.' },
+    }),
+  );
+  app.use(express.json());
+  app.use(handleBodyError);
+
+  // A modern request has its own client envelope, including server/discover.
+  // Leave malformed modern requests to the SDK for protocol-correct errors.
+  // Auto mode waits for a result. SSE sends keepalives during slow Cellar reads.
+  const modern = toNodeHandler(
+    createMcpHandler(createServer, { legacy: 'reject', responseMode: 'sse', onerror }),
+    { onerror },
+  );
+  app.post('/mcp', async (req, res, next) => {
+    let probe;
+    try {
+      probe = await toWebRequest(req, req.body);
+    } catch {
+      res.status(400).json({
+        jsonrpc: '2.0',
+        error: { code: -32600, message: 'Invalid HTTP request' },
+        id: null,
+      });
+      return;
+    }
+    try {
+      if (await isLegacyRequest(probe, req.body)) next();
+      else {
+        const diagnostic: { cause?: Error } = {};
+        await diagnostics.run(diagnostic, () => modern(req, res, req.body));
+        if (res.statusCode >= 500) {
+          console.error('MCP HTTP request failed:', res.statusCode, diagnostic.cause);
+        }
+      }
+    } catch (error) {
+      next(error);
+    }
+  });
 
   // Sweep stale sessions (unref'd so it doesn't prevent exit)
   const sweep = setInterval(() => {
@@ -108,19 +222,12 @@ export function createApp(): {
       return;
     }
 
-    const transport = new StreamableHTTPServerTransport({
+    const transport = new NodeStreamableHTTPServerTransport({
       sessionIdGenerator: (): string => randomUUID(),
       onsessioninitialized: (sid: string): void => {
         transports.set(sid, transport);
         lastSeen.set(sid, Date.now());
       },
-      // Note: enableDnsRebindingProtection, allowedHosts, and allowedOrigins are marked deprecated
-      // upstream in favor of external middleware, but used deliberately here (no-new-dependencies constraint).
-      ...(dnsRebindingProtectionEnabled && {
-        enableDnsRebindingProtection: true,
-        allowedHosts,
-        ...(allowedOrigins && { allowedOrigins }),
-      }),
     });
 
     transport.onclose = (): void => {
@@ -132,7 +239,7 @@ export function createApp(): {
     };
 
     const server = createServer();
-    await server.connect(withStrippedSchemaDialect(transport));
+    await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
   });
 

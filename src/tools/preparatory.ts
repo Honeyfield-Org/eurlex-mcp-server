@@ -1,10 +1,10 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 
 import { preparatorySchema, preparatoryOutputSchema } from '../schemas/preparatorySchema.js';
 import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { PreparatoryResult, ToolResult } from '../types.js';
-import { toCallToolResult, toolError } from '../utils.js';
+import { toolError } from '../utils.js';
 
 export async function handleEurlexPreparatory(input: {
   celex_id: string;
@@ -30,7 +30,7 @@ export function registerPreparatoryTool(server: McpServer): void {
       description:
         'Lists preparatory documents for an adopted EU act by sector-3 CELEX. Finds Commission proposals, impact assessments, and European Parliament and Council positions, oldest first. Pass a returned celex to eurlex_fetch for the text. Coverage is incomplete. Council working documents, trilogue papers and committee reports may be missing.',
       inputSchema: preparatorySchema,
-      outputSchema: preparatoryOutputSchema.shape,
+      outputSchema: preparatoryOutputSchema,
       annotations: {
         title: 'Find EU preparatory documents',
         readOnlyHint: true,
@@ -39,7 +39,6 @@ export function registerPreparatoryTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params, { signal }) =>
-      toCallToolResult(await runWithSignal(signal, () => handleEurlexPreparatory(params))),
+    (params, { mcpReq }) => runWithSignal(mcpReq.signal, () => handleEurlexPreparatory(params)),
   );
 }

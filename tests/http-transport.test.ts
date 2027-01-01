@@ -1,6 +1,11 @@
 import { describe, test, expect, afterEach, beforeEach, vi } from 'vitest'
 import http from 'node:http'
+import { text } from 'node:stream/consumers'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { createApp } from '../src/http.js'
+import * as server from '../src/server.js'
+import { currentSignal } from '../src/services/cancellation.js'
+import { sharedCellarClient } from '../src/services/cellarClient.js'
 
 /** Start Express app on a random port, return base URL + close fn + internals */
 function startServer() {
@@ -17,7 +22,10 @@ function startServer() {
       const addr = server.address() as { port: number }
       resolve({
         baseUrl: `http://127.0.0.1:${addr.port}`,
-        close: () => new Promise<void>((r) => server.close(() => r())),
+        close: () => new Promise<void>((resolve) => {
+          server.close(() => resolve())
+          server.closeAllConnections()
+        }),
         transports,
         lastSeen,
       })
@@ -95,6 +103,32 @@ describe('HTTP transport', () => {
 
   // --- POST /mcp errors ---
 
+  test('malformed JSON returns a JSON-RPC parse error without input or stack details', async () => {
+    const srv = await startServer()
+    close = srv.close
+    const res = await fetch(`${srv.baseUrl}/mcp`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"private-input":}',
+    })
+    const body = await res.text()
+    expect(res.status).toBe(400)
+    expect(res.headers.get('content-type')).toContain('application/json')
+    expect(JSON.parse(body)).toMatchObject({ jsonrpc: '2.0', id: null, error: { code: -32700 } })
+    expect(body).not.toMatch(/private-input|stack|node_modules|http\.ts/)
+  })
+
+  test('oversized JSON still returns 413', async () => {
+    const srv = await startServer()
+    close = srv.close
+    const res = await fetch(`${srv.baseUrl}/mcp`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: 'x'.repeat(102_400) }),
+    })
+    expect(res.status).toBe(413)
+    expect(await res.json()).toEqual({
+      jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid HTTP request' },
+    })
+  })
+
   test('POST /mcp without initialize request returns 400', async () => {
     const srv = await startServer()
     close = srv.close
@@ -145,6 +179,22 @@ describe('HTTP transport', () => {
     expect(newId).toBeTruthy()
     expect(newId).not.toBe('stale-session-from-previous-deploy')
     expect(srv.transports.has(newId!)).toBe(true)
+  })
+
+  test('unrecognized session IDs share the stateless IP rate limit', async () => {
+    const srv = await startServer()
+    close = srv.close
+    for (let i = 0; i < 60; i++) {
+      const res = await fetch(`${srv.baseUrl}/mcp`, { headers: { 'mcp-session-id': `expired-${i}` } })
+      expect(res.status).toBe(404)
+      await res.json()
+    }
+    const limited = await fetch(`${srv.baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'server/discover', id: 1 }),
+    })
+    expect(limited.status).toBe(429)
   })
 
   // --- POST /mcp initialize ---
@@ -214,9 +264,138 @@ describe('HTTP transport', () => {
     expect(srv.lastSeen.get(sessionId)).toBeGreaterThanOrEqual(firstSeen!)
   })
 
-  // --- issue #49: draft-07 $schema dialect shim ---
+  test('2026 discovery, listing, calling and cancellation need no session', async () => {
+    const srv = await startServer()
+    close = srv.close
+    const client = new Client(
+      { name: 'modern', version: '1' },
+      { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+    )
+    const transport = new StreamableHTTPClientTransport(new URL('/mcp', srv.baseUrl))
+    const search = vi.spyOn(sharedCellarClient, 'sparqlQuery')
+    try {
+      await client.connect(transport)
+      expect((await client.listTools()).tools).toHaveLength(13)
+      const guide = await client.callTool({ name: 'eurlex_guide', arguments: {} })
+      expect(guide.structuredContent).toBeDefined()
+      expect(transport.sessionId).toBeUndefined()
+      expect(srv.transports.size).toBe(0)
+      expect(srv.lastSeen.size).toBe(0)
 
-  test('tools/list carries no $schema dialect on any tool (issue #49 shim)', async () => {
+      // Aborting a 2026 HTTP request closes its stream and must stop Cellar work.
+      let signal: AbortSignal | undefined
+      search.mockImplementationOnce(async () => {
+        signal = currentSignal()
+        await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve()))
+        throw signal?.reason
+      })
+      const controller = new AbortController()
+      const pending = client.callTool(
+        { name: 'eurlex_search', arguments: { query: 'example' } },
+        { signal: controller.signal },
+      )
+      await vi.waitFor(() => expect(signal?.aborted).toBe(false))
+      controller.abort()
+      await expect(pending).rejects.toThrow()
+      await vi.waitFor(() => expect(signal?.aborted).toBe(true))
+    } finally {
+      search.mockRestore()
+      await client.close()
+    }
+  })
+
+  test('slow 2026 tools/call sends an SSE keepalive before its result', async () => {
+    const srv = await startServer()
+    close = srv.close
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const search = vi.spyOn(sharedCellarClient, 'sparqlQuery').mockImplementationOnce(async () => {
+      await vi.advanceTimersByTimeAsync(15_000)
+      return { results: [], sparql: '' }
+    })
+    try {
+      const res = await fetch(`${srv.baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+          'Mcp-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': 'eurlex_search',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0', method: 'tools/call', id: 1,
+          params: {
+            name: 'eurlex_search', arguments: { query: 'example' },
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientInfo': INIT_BODY.params.clientInfo,
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        }),
+      })
+      const body = await res.text()
+      expect(search).toHaveBeenCalledOnce()
+      expect(res.headers.get('content-type')).toContain('text/event-stream')
+      expect(body).toMatch(/^: keepalive\n\n[\s\S]*data: /)
+      expect(JSON.parse(body.split('data: ').at(-1)!)).toMatchObject({
+        id: 1, result: { structuredContent: { results: [], total: 0 } },
+      })
+    } finally {
+      search.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  test('modern server factory failure logs the cause only on the server', async () => {
+    const cause = new Error('test factory failure')
+    const factory = vi.spyOn(server, 'createServer').mockImplementationOnce(() => { throw cause })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const srv = await startServer()
+      close = srv.close
+      const res = await fetch(`${srv.baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+          'Mcp-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/list',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0', method: 'tools/list', id: 1,
+          params: { _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientInfo': INIT_BODY.params.clientInfo,
+            'io.modelcontextprotocol/clientCapabilities': {},
+          } },
+        }),
+      })
+      expect(factory).toHaveBeenCalledOnce()
+      expect(res.status).toBe(500)
+      expect(await res.text()).not.toContain(cause.message)
+      expect(log.mock.calls.flat().map(String).join(' ')).toContain(cause.message)
+    } finally {
+      log.mockRestore()
+      factory.mockRestore()
+    }
+  })
+
+  test('modern claims without required metadata are not dispatched as legacy requests', async ({ onTestFinished }) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => { log.mockRestore() })
+    const srv = await startServer()
+    close = srv.close
+    const res = await fetch(`${srv.baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({
+        jsonrpc: '2.0', method: 'tools/list', id: 1,
+        params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } },
+      }),
+    })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ id: 1, error: { code: -32602 } })
+    expect(srv.transports.size).toBe(0)
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  test('legacy tools/list uses the default or explicit JSON Schema 2020-12 dialect (#49)', async () => {
     const srv = await startServer()
     close = srv.close
 
@@ -262,9 +441,10 @@ describe('HTTP transport', () => {
       const inputSchema = tool.inputSchema as Record<string, unknown> | undefined
       const outputSchema = tool.outputSchema as Record<string, unknown> | undefined
 
-      expect(inputSchema?.$schema, `${tool.name as string} inputSchema.$schema`).toBeUndefined()
-      expect(outputSchema, `${tool.name as string} outputSchema`).toBeDefined()
-      expect(outputSchema?.$schema, `${tool.name as string} outputSchema.$schema`).toBeUndefined()
+      for (const schema of [inputSchema, outputSchema]) {
+        expect(schema).toBeDefined()
+        expect([undefined, 'https://json-schema.org/draft/2020-12/schema']).toContain(schema?.$schema)
+      }
     }
   })
 
@@ -290,7 +470,25 @@ describe('HTTP transport', () => {
     expect(await res.json()).toEqual({ error: 'Unknown or expired session ID' })
   })
 
-  // --- DELETE /mcp errors ---
+  // --- DELETE /mcp ---
+
+  test('DELETE /mcp clears the legacy session and its expiry timestamp', async () => {
+    const srv = await startServer()
+    close = srv.close
+    const init = await fetch(`${srv.baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify(INIT_BODY),
+    })
+    const sid = init.headers.get('mcp-session-id')!
+    expect(srv.transports.has(sid)).toBe(true)
+    const deleted = await fetch(`${srv.baseUrl}/mcp`, {
+      method: 'DELETE', headers: { 'mcp-session-id': sid },
+    })
+    expect(deleted.ok).toBe(true)
+    expect(srv.transports.has(sid)).toBe(false)
+    expect(srv.lastSeen.has(sid)).toBe(false)
+  })
 
   test('DELETE /mcp without session ID returns 400', async () => {
     const srv = await startServer()
@@ -357,6 +555,22 @@ describe('HTTP transport', () => {
         })
       })
     }
+
+    test('malformed Host without an allow-list returns a JSON-RPC 400 without a stack', async () => {
+      const srv = await startServer()
+      close = srv.close
+      // fetch normalizes Host, so set the raw header with node:http.
+      const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        http.request(`${srv.baseUrl}/mcp`, {
+          method: 'POST', headers: { Host: 'a b', 'Content-Type': 'application/json' },
+        }, resolve).on('error', reject).end(JSON.stringify(INIT_BODY))
+      })
+      const body = await text(res)
+      expect(res.statusCode).toBe(400)
+      expect(res.headers['content-type']).toContain('application/json')
+      expect(JSON.parse(body)).toMatchObject({ jsonrpc: '2.0', error: { code: expect.any(Number) } })
+      expect(body).not.toMatch(/stack|node_modules|http\.ts/)
+    })
 
     test('logs a one-line startup warning when MCP_ALLOWED_HOSTS is not set', () => {
       warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -501,5 +715,26 @@ describe('HTTP transport', () => {
 
       expect(res.status).toBe(200)
     })
+
+    test.each([
+      'null', 'malformed', 'https://untrusted.example',
+      'https://allowed.example:444', 'http://allowed.example',
+    ])(
+      'rejects Origin %s before routing modern requests',
+      async (origin) => {
+        process.env.MCP_ALLOWED_ORIGINS = 'https://allowed.example'
+        const srv = await startServerWithAllowedHost((port) => `127.0.0.1:${port}`)
+        close = srv.close
+        const res = await fetch(`${srv.baseUrl}/mcp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: origin },
+          body: JSON.stringify({
+            jsonrpc: '2.0', method: 'server/discover', id: 1,
+            params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } },
+          }),
+        })
+        expect(res.status).toBe(403)
+      },
+    )
   })
 })

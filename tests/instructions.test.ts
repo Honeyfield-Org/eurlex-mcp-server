@@ -1,6 +1,5 @@
 import { describe, it, expect, afterAll } from 'vitest'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 
 import { INSTRUCTIONS_MAX_CHARS, SERVER_INSTRUCTIONS } from '../src/instructions.js'
 import { createServer } from '../src/server.js'

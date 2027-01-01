@@ -4,7 +4,7 @@
 [![npm version](https://img.shields.io/npm/v/eurlex-mcp-server)](https://www.npmjs.com/package/eurlex-mcp-server)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-≥20-green)](https://nodejs.org/)
-[![MCP](https://img.shields.io/badge/MCP-1.0-blue)](https://modelcontextprotocol.io/)
+[![MCP](https://img.shields.io/badge/MCP%20SDK-v2-blue)](https://modelcontextprotocol.io/)
 
 **Search and retrieve EU law via the EUR-Lex Cellar API** -- an MCP server that gives AI assistants direct access to EU regulations, directives, court decisions, and more. No API key required.
 
@@ -149,7 +149,29 @@ EURLEX_DEFAULT_LANGUAGE=DEU
 For stdio MCP clients, set it via the `env` block in the client config (see the Claude Desktop
 example above).
 
+### MCP compatibility
+
+Both stdio and Streamable HTTP support MCP 2026-07-28 and earlier clients using
+`initialize`. The TypeScript SDK v2 serves the same 13 tools, guide prompt and
+instructions over both transports. Tool schemas use JSON Schema 2020-12.
+
+For stdio scripts, keep the server's stdin open until you have read all replies.
+SDK v2 treats end-of-file as a disconnect and cancels pending calls. A one-shot
+pipe that closes immediately after writing a request can lose the response.
+
 ### HTTP Transport (Remote Deployments)
+
+Use the same `/mcp` URL for both protocols. Modern requests are stateless.
+Earlier clients keep their session ID and can reconnect with `initialize` after
+a 404. The `activeSessions` count at `/health` includes only those older sessions.
+
+The server streams modern responses over SSE and sends a keepalive every
+15 seconds during slow tool calls. Disable proxy buffering on `/mcp` and set
+the idle timeout above 15 seconds.
+
+The limit is 60 requests per minute per active session or, without a recognized
+session, per IP address (IPv6 /56). By default the server uses the socket peer.
+Behind a proxy this can put all stateless requests and new sessions in one quota.
 
 When running the server over HTTP (`pnpm start:http` / `dist/http.js`) instead of stdio, it's exposed
 to any client that can reach it over the network. To protect against DNS rebinding attacks, set these
@@ -159,9 +181,20 @@ environment variables:
 |----------|----------|--------------|
 | `MCP_ALLOWED_HOSTS` | no (but strongly recommended for public deployments) | Comma-separated list of allowed `Host` header values. Must match the header **exactly**, including the port if the server isn't reachable on the default HTTP(S) port. |
 | `MCP_ALLOWED_ORIGINS` | no | Comma-separated list of allowed `Origin` header values. Only enforced when `MCP_ALLOWED_ORIGINS` is set together with `MCP_ALLOWED_HOSTS`. |
+| `MCP_TRUSTED_PROXIES` | no | Comma-separated proxy IP addresses or CIDRs. Leave unset for direct connections. Invalid addresses and zero-length prefixes prevent startup. |
 | `EURLEX_DEFAULT_LANGUAGE` | no | Default language (Cellar 3-letter code, case-insensitive) used when a tool call omits `language`; unset or invalid falls back to `ENG`. Read once at startup and applied to all sessions. **Also honored under stdio** -- see [Default language](#default-language). |
 
-**Important:** If your server runs behind a reverse proxy or load balancer, ensure it forwards the original `Host` header unmodified (e.g. nginx `proxy_set_header Host $host;`), otherwise `MCP_ALLOWED_HOSTS` validation will reject all legitimate traffic — the SDK compares the raw Host header as an exact string.
+Forward the original `Host` header unchanged, including any port (nginx
+`proxy_set_header Host $http_host;`). The server checks both allow-lists before
+routing protocol versions. A missing `Origin` is allowed for non-browser clients.
+
+For per-client limits, set `MCP_TRUSTED_PROXIES` to the actual addresses of
+your proxies as seen by the server. At the public edge, overwrite
+`X-Forwarded-For` with the connecting client's address. Each trusted internal
+proxy must append its peer's address. Express walks this chain from the socket
+toward the client and stops at the first untrusted IP. Only include networks
+reserved for your proxies. Verify independent `RateLimit` counters from two
+different client addresses before rollout.
 
 Production example:
 
@@ -464,24 +497,11 @@ preserve the expected judgments. Pull request checks run offline.
 
 ## Troubleshooting
 
-### `invalid outputSchema: JSON Schema declares an unsupported dialect ("$schema": ".../draft-07/schema#")`
+### A client reports an unsupported draft-07 schema
 
-Some MCP client builds (Claude Desktop, Cowork, Claude Code releases that bundle a
-pre-release `@modelcontextprotocol/client` 2.0.0-alpha/beta) reject **every** tool call with:
-
-```
-Error: Tool '<name>' has an invalid outputSchema: JSON Schema declares an unsupported
-dialect ("$schema": "http://json-schema.org/draft-07/schema#"). The default validator
-supports JSON Schema 2020-12 only; ...
-```
-
-The error fires inside the client before any request reaches this server. Since
-**v2.4.0** the server omits the `$schema` key from its tool schemas, which every client
-accepts (a schema without `$schema` is read as 2020-12 per the MCP spec). If you still see
-the error you are running an older server build: `npx` caches versions, so use
-`npx -y eurlex-mcp-server@latest`, or pull the current Docker image. Background: this
-repo's issue #49; the client-side check was relaxed upstream in
-`@modelcontextprotocol/client` 2.0.0 (modelcontextprotocol/typescript-sdk#2532).
+An older server build may still advertise draft-07. Update the server with
+`npx -y eurlex-mcp-server@latest` or pull the current Docker image, then reconnect
+the client to refresh its tool list.
 
 ## Contributing
 

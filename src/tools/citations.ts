@@ -1,10 +1,10 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 
 import { citationsSchema, citationsOutputSchema } from '../schemas/citationsSchema.js';
 import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { CitationsResult, ToolResult } from '../types.js';
-import { toCallToolResult, toolError } from '../utils.js';
+import { toolError } from '../utils.js';
 
 export async function handleEurlexCitations(input: {
   celex_id: string;
@@ -47,7 +47,7 @@ export function registerCitationsTool(server: McpServer): void {
       description:
         'Finds citation relationships for an EU legal act: cites/cited_by, amends/amended_by, based_on/basis_for, repeals/repealed_by. Each CELEX and relationship pair appears once. counts reports entries returned per direction. truncated is true for omitted matches, false for a complete direction and null for an unrequested direction. direction="both" splits the limit evenly, giving the extra slot to cites. Unused slots stay empty except at limit 1, which returns an incoming match if there are no outgoing matches.',
       inputSchema: citationsSchema,
-      outputSchema: citationsOutputSchema.shape,
+      outputSchema: citationsOutputSchema,
       annotations: {
         title: 'Find EU legal act citations',
         readOnlyHint: true,
@@ -56,7 +56,6 @@ export function registerCitationsTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params, { signal }) =>
-      toCallToolResult(await runWithSignal(signal, () => handleEurlexCitations(params))),
+    (params, { mcpReq }) => runWithSignal(mcpReq.signal, () => handleEurlexCitations(params)),
   );
 }

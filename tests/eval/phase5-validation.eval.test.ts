@@ -10,8 +10,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { createServer } from '../../src/server.js'
 import { CellarClient, escapeSparqlString } from '../../src/services/cellarClient.js'
 import { SPARQL_ENDPOINT } from '../../src/constants.js'
@@ -180,10 +179,7 @@ describe('Phase 5 Eval – Validation Matrix', () => {
     })
 
     it('V10: fetchDocument uses Cellar REST API with content negotiation', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        text: async () => '<html></html>',
-      })
+      mockFetch.mockResolvedValueOnce(new Response('<html><body>Artikel 1</body></html>'))
 
       const client = new CellarClient()
       await client.fetchDocument('32024R1689', 'DEU')
@@ -196,10 +192,7 @@ describe('Phase 5 Eval – Validation Matrix', () => {
     })
 
     it('V11: fetchDocument DEU sets Accept-Language: de', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        text: async () => '<html></html>',
-      })
+      mockFetch.mockResolvedValueOnce(new Response('<html><body>Artikel 1</body></html>'))
 
       const client = new CellarClient()
       await client.fetchDocument('32024R1689', 'DEU')
@@ -239,10 +232,7 @@ describe('Phase 5 Eval – Validation Matrix', () => {
     })
 
     it('V14: fetchDocument uses redirect: follow', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        text: async () => '<html></html>',
-      })
+      mockFetch.mockResolvedValueOnce(new Response('<html><body>Artikel 1</body></html>'))
 
       const client = new CellarClient()
       await client.fetchDocument('32024R1689', 'DEU')

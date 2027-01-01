@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 
 import { SERVER_INSTRUCTIONS } from './instructions.js';
 import { registerGuidePrompt } from './prompts/guide.js';

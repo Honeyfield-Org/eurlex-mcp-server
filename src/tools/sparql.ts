@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 
 import {
   SPARQL_DEFAULT_LIMIT,
@@ -9,7 +9,7 @@ import { sparqlSchema, sparqlOutputSchema } from '../schemas/sparqlSchema.js';
 import { runWithSignal } from '../services/cancellation.js';
 import { sharedCellarClient } from '../services/cellarClient.js';
 import type { SparqlRawResult, ToolResult } from '../types.js';
-import { toCallToolResult, toolError } from '../utils.js';
+import { toolError } from '../utils.js';
 
 /**
  * SPARQL Update operations and the federated-query keyword we refuse. The endpoint
@@ -312,7 +312,7 @@ export function registerSparqlTool(server: McpServer): void {
       description:
         'Expert escape hatch: run a raw, read-only SPARQL 1.1 query directly against the EU Publications Office (Cellar) endpoint when the higher-level tools (eurlex_search, eurlex_metadata, eurlex_citations, eurlex_case_law, eurlex_transposition, eurlex_summary, …) cannot express what you need. Requires knowledge of the CDM ontology — CALL THE eurlex_guide TOOL FIRST for the property cheat sheet (celex, title, language, dates, citations, case law, transposition, summaries). Only SELECT and ASK are allowed; SPARQL Update (INSERT/DELETE/…) and federated SERVICE clauses are rejected before the query is sent. A SELECT with no top-level LIMIT gets a default LIMIT of 50 before any trailing VALUES clause (limit_added=true); a top-level LIMIT above 100 is rejected. The response mirrors SPARQL JSON — vars + bindings for SELECT, boolean for ASK — plus row_count and a truncated flag (whole rows are dropped past ~40k characters). Match exact CELEX/ECLI literals as typed "..."^^xsd:string (and ELI literals as "..."^^xsd:anyURI) so Virtuoso uses its index — avoid FILTER(STR(?x) = "..."). Example: PREFIX cdm: <http://publications.europa.eu/ontology/cdm#> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?w WHERE { ?w cdm:resource_legal_id_celex "32016R0679"^^xsd:string . } LIMIT 1',
       inputSchema: sparqlSchema,
-      outputSchema: sparqlOutputSchema.shape,
+      outputSchema: sparqlOutputSchema,
       annotations: {
         title: 'Run a raw read-only SPARQL query',
         readOnlyHint: true,
@@ -321,7 +321,6 @@ export function registerSparqlTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (params, { signal }) =>
-      toCallToolResult(await runWithSignal(signal, () => handleEurlexSparql(params))),
+    (params, { mcpReq }) => runWithSignal(mcpReq.signal, () => handleEurlexSparql(params)),
   );
 }
